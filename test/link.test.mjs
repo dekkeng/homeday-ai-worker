@@ -19,7 +19,7 @@ function fakeApp() {
   const codes = new Map();
   const server = createServer((req, res) => {
     const send = (status, data) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(data)); };
-    if (req.method === "GET") return send(200, { protocol: 1, name: "Fake App", link: `http://localhost:${server.address().port}/allow` });
+    if (req.method === "GET") return send(200, { protocol: 1, name: "Fake App", link: `http://${req.headers.host}/allow` });
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
@@ -64,6 +64,54 @@ test("connects through the browser: the app's page sends back a code the worker 
   const saved = readConfig().connections.find((c) => c.url === `${app}/api/ai-worker`);
   assert.equal(saved.token, "hdw_linked_token_0123456789abcdef");
   server.close();
+});
+
+test("at start, opens the allow page of every app not connected, retries one not reachable, and switches off one denied", async () => {
+  const { server, codes } = fakeApp();
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  const port = server.address().port;
+  const approve = `http://localhost:${port}/api/ai-worker`;
+  const deny = `http://127.0.0.1:${port}/api/ai-worker`;
+  const off = "https://off.example/api/ai-worker";
+  const later = "http://localhost:1/api/ai-worker";
+  const { saveConfig } = await import("../src/config.mjs");
+  const { hub } = await import("../src/worker.mjs");
+  saveConfig({ concurrency: 1, paused: false, connections: [
+    { url: approve, token: "", name: "Approve", enabled: true },
+    { url: deny, token: "", name: "Deny", enabled: true },
+    { url: off, token: "", name: "Off", enabled: false },
+    { url: later, token: "", name: "Later", enabled: true },
+  ] });
+  const opened = [];
+  // plays the browser: allows on one host, says no on the other
+  const open = (url) => {
+    const u = new URL(url);
+    opened.push(u.host);
+    const back = new URL(u.searchParams.get("callback"));
+    const state = u.searchParams.get("state");
+    if (u.hostname === "127.0.0.1") { fetch(`${back}?error=denied&state=${state}`); return; }
+    const code = `code-${Math.random()}`;
+    codes.set(code, u.searchParams.get("challenge"));
+    fetch(`${back}?code=${code}&state=${state}`);
+  };
+  const { startAutoConnect } = await import("../src/ui.mjs");
+  try {
+  startAutoConnect({ delay: 0, retryMs: 50, open });
+  const find = (url) => readConfig().connections.find((c) => c.url === url);
+  for (let i = 0; i < 100 && !(find(approve).token && !find(deny).enabled); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(find(approve).token, "hdw_linked_token_0123456789abcdef");
+  assert.equal(find(deny).enabled, false, "saying no switches the app off");
+  assert.ok(!opened.includes("off.example"), "an app switched off is not opened");
+  // a key revoked later: connected again once
+  saveConfig({ ...readConfig(), connections: readConfig().connections.map((c) => (c.url === approve ? { ...c, token: "hdw_revoked_000000000000000000" } : c)) });
+  hub.emit("revoked", approve);
+  for (let i = 0; i < 100 && find(approve).token !== "hdw_linked_token_0123456789abcdef"; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(find(approve).token, "hdw_linked_token_0123456789abcdef");
+  assert.equal(opened.filter((h) => h === `localhost:${port}`).length, 2);
+  assert.ok(!find(later).token, "an app not reachable stays as it is (tried again later)");
+  } finally {
+    server.close();
+  }
 });
 
 test("the status page answers only its own session from this computer", async () => {

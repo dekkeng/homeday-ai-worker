@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +13,8 @@ export const WORK = join(HOME, "work");
 /** This package's folder and its command-line entry (the sign-in task runs it). */
 export const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 export const BIN = join(ROOT, "bin", "homeday-ai-worker.mjs");
-export const VERSION = "1.0.0";
+/** From package.json, so a release changes it in one place (src/update.mjs). */
+export const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
 /** The protocol this worker speaks (PROTOCOL.md). */
 export const PROTOCOL = 1;
 

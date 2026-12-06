@@ -4,7 +4,8 @@ import { host } from "./log.mjs";
 
 /*
  * config.json:
- *   { "connections": [{ "url", "token", "name", "enabled", "addedAt" }], "concurrency": 1–4, "paused": false }
+ *   { "connections": [{ "url", "token", "name", "enabled", "addedAt" }], "concurrency": 1–4, "paused": false,
+ *     "autoUpdate": true, "autoConnect": true (both when left out) }
  * A connection without a token is an app listed but not connected yet (the defaults below on a new computer):
  * "เชื่อมต่อ" signs in through the browser and fills the token in. Read again every round by the running worker,
  * so changes from the status page or the command line take effect without a restart.
@@ -48,6 +49,9 @@ export function ensureConfig() {
 }
 
 /** Connections the worker asks for work now: connected, switched on, and the worker not paused. */
+/** Whether the worker opens the allow page of every app not connected yet when it starts (ui.mjs startAutoConnect). */
+export const autoConnects = (config) => config.autoConnect !== false;
+
 export const workingConnections = (config) => (config.paused ? [] : config.connections.filter((c) => c.token && c.enabled));
 
 /** Adds a connection, or gives the one to the same endpoint its new token (keeping its place). */
@@ -80,6 +84,8 @@ export function removeConnection(which) {
 export function setSettings(patch) {
   const next = { ...readConfig() };
   if ("paused" in patch) next.paused = Boolean(patch.paused);
+  if ("autoConnect" in patch) next.autoConnect = Boolean(patch.autoConnect);
+  if ("autoUpdate" in patch) next.autoUpdate = Boolean(patch.autoUpdate);
   if ("concurrency" in patch) next.concurrency = Math.max(1, Math.min(4, Math.floor(Number(patch.concurrency)) || 2));
   saveConfig(next);
   return next;

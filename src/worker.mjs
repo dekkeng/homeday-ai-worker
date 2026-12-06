@@ -7,6 +7,8 @@ import { ENGINES, detect } from "./engines/index.mjs";
 import { LIMIT_RE, resetTime } from "./limits.mjs";
 import { host, log } from "./log.mjs";
 import { LOCK, PROTOCOL, VERSION, ensureHome } from "./paths.mjs";
+import { draining, tick as updateTick, updater } from "./update.mjs";
+import { acquire, runningElsewhere } from "./instance.mjs";
 
 const POLL_MS = 3000;
 const PROGRESS_MS = 2500;
@@ -29,7 +31,7 @@ export const hub = Object.assign(new EventEmitter(), {
 });
 const changed = () => hub.emit("change");
 
-/** The pid of the worker running now, or 0. */
+/** The pid in the lock file, or 0: what this user's data folder says (instance.mjs holder() is the sure answer). */
 export function runningPid() {
   try {
     const pid = Number(readFileSync(LOCK, "utf8"));
@@ -41,9 +43,15 @@ export function runningPid() {
   }
 }
 
-function takeLock() {
-  const pid = runningPid();
-  if (pid && pid !== process.pid) { log(`มี worker ทำงานอยู่แล้ว (pid ${pid}) ปิดตัวนี้`); process.exit(0); }
+/** One worker per computer (instance.mjs), and its pid in the lock file for the commands that read it. */
+async function takeLock() {
+  const got = await acquire();
+  if (!got.ok) { log(`${runningElsewhere(got.holder)}: ปิดตัวนี้`); process.exit(0); }
+  if (got.warning) {
+    log(got.warning);
+    const pid = runningPid();
+    if (pid && pid !== process.pid) { log(`มี worker ทำงานอยู่แล้ว (pid ${pid}) ปิดตัวนี้`); process.exit(0); }
+  }
   ensureHome();
   writeFileSync(LOCK, String(process.pid));
   process.on("exit", () => { try { if (readFileSync(LOCK, "utf8") === String(process.pid)) rmSync(LOCK); } catch { /* ignore */ } });
@@ -132,7 +140,7 @@ async function runJob(connection, job, engines, running, key) {
  * names, at most `concurrency` jobs at a time over all apps. `stop` (an AbortSignal) ends it, for tests.
  */
 export async function startWorker({ stop, lock = true } = {}) {
-  if (lock) takeLock();
+  if (lock) await takeLock();
   ensureConfig();
   let engines = detect();
   hub.engines = engines;
@@ -147,8 +155,11 @@ export async function startWorker({ stop, lock = true } = {}) {
   const quit = () => { log("ปิด worker"); for (const run of running.values()) run?.kill?.("ปิด worker"); hub.emit("quit"); setTimeout(() => process.exit(0), 300); };
   hub.quit = quit;
   if (lock) { process.on("SIGINT", quit); process.on("SIGTERM", quit); }
+  updater.onChange = changed;
 
   while (!stop?.aborted) {
+    // updates itself from GitHub releases (src/update.mjs); not in tests (stop)
+    if (!stop) updateTick({ idle: running.size === 0, restart: quit });
     // a CLI signed in or out meanwhile
     if (Date.now() - detectedAt > 10 * 60_000) {
       detectedAt = Date.now();
@@ -183,7 +194,8 @@ export async function startWorker({ stop, lock = true } = {}) {
       const label = connection.name || host(connection.url);
       try {
         const mine = [...running.keys()].filter((key) => key.startsWith(`${connection.url}#`)).map((key) => Number(key.slice(connection.url.length + 1)));
-        const reply = await call(connection, "poll", { free: Math.max(0, concurrency - running.size), running: mine, info });
+        const free = draining() ? 0 : Math.max(0, concurrency - running.size);
+        const reply = await call(connection, "poll", { free, running: mine, info });
         state.failures = 0;
         const now = reply.limitedUntil && new Date(reply.limitedUntil) > new Date() ? "limited" : reply.status || "active";
         hub.apps.set(connection.url, { status: now, message: "", lastOkAt: Date.now(), limitedUntil: now === "limited" ? reply.limitedUntil : null });
@@ -205,6 +217,7 @@ export async function startWorker({ stop, lock = true } = {}) {
         const before = hub.apps.get(connection.url);
         hub.apps.set(connection.url, { status: error.revoked ? "revoked" : "error", message: error.message, lastOkAt: before?.lastOkAt || 0, limitedUntil: null });
         if (before?.status !== (error.revoked ? "revoked" : "error")) changed();
+        if (error.revoked && state.failures === 1) hub.emit("revoked", connection.url);
         if (error.revoked) { state.last = "revoked"; if (state.failures === 1 || state.failures % 100 === 0) log(`${label}: คีย์ถูกยกเลิกแล้ว กดเชื่อมต่อใหม่ในหน้าสถานะ หรือลบออก`); }
         else if (state.failures === 1 || state.failures % 20 === 0) log(`ติดต่อ ${label} ไม่ได้ (${error.message}) จะลองใหม่เรื่อยๆ`);
       }

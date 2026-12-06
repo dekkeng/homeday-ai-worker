@@ -13,20 +13,24 @@
  *   homeday-ai-worker install          start at every sign-in (and now), with a Start menu entry
  *   homeday-ai-worker uninstall        stop doing that
  *   homeday-ai-worker logs [lines]     the end of the log
+ *   homeday-ai-worker update [--check] update to the latest release now (the running worker does it by itself)
  */
 import { existsSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { hostname } from "node:os";
 import { call } from "../src/client.mjs";
 import { addConnection, readConfig, removeConnection, setSettings } from "../src/config.mjs";
 import { detect } from "../src/engines/index.mjs";
 import { parseKey } from "../src/key.mjs";
-import { host, setQuiet } from "../src/log.mjs";
-import { CONFIG, LOG, PROTOCOL, VERSION } from "../src/paths.mjs";
+import { host, log, setQuiet } from "../src/log.mjs";
+import { BIN, CONFIG, LOG, PROTOCOL, ROOT, VERSION } from "../src/paths.mjs";
 import { linkViaBrowser, openBrowser } from "../src/link.mjs";
-import { install, installed, uninstall } from "../src/service.mjs";
+import { install, installed, registered, uninstall } from "../src/service.mjs";
 import { startTray } from "../src/tray.mjs";
-import { startUi, uiAddress } from "../src/ui.mjs";
+import { UI_FILE, startAutoConnect, startUi, uiAddress } from "../src/ui.mjs";
+import { install as installRelease, isDev, latestRelease, newer } from "../src/update.mjs";
 import { hub, runningPid, startWorker } from "../src/worker.mjs";
+import { acquire, holder, me, runningElsewhere } from "../src/instance.mjs";
 
 const [command = "help", ...args] = process.argv.slice(2);
 const say = (...lines) => console.log(lines.join("\n"));
@@ -41,12 +45,17 @@ async function check(connection) {
   }
 }
 
-/** The worker with its status page, and (tray) its icon. A second start only opens the running one's page. */
+/**
+ * The worker with its status page, and (tray) its icon. One per computer (src/instance.mjs): a second start, even
+ * at the same moment, only opens the running one's page (when it is this user's) and ends.
+ */
 async function serve({ tray }) {
   const wantsOpen = args.includes("--open");
-  if (runningPid()) {
-    const address = uiAddress();
-    if (wantsOpen || !tray) { if (address) openBrowser(address); say(address ? "worker ทำงานอยู่แล้ว เปิดหน้าสถานะให้" : "worker ทำงานอยู่แล้ว"); }
+  const got = await acquire();
+  if (!got.ok) {
+    const address = got.holder.user === me() ? uiAddress() : null;
+    if (wantsOpen || !tray) { if (address) openBrowser(address); say(address ? "worker ทำงานอยู่แล้ว (เปิดได้เครื่องละตัว) เปิดหน้าสถานะให้" : runningElsewhere(got.holder)); }
+    log(`เปิดซ้อนไม่ได้: ${runningElsewhere(got.holder)}`);
     return;
   }
   const first = readConfig().fresh;
@@ -58,16 +67,61 @@ async function serve({ tray }) {
     toggle: () => setSettings({ paused: !readConfig().paused }) && hub.emit("change"),
     quit: () => hub.quit?.(),
   });
+  if (address) startAutoConnect();
   if (address && !tray) say(`หน้าสถานะ: ${address}`);
   if (wantsOpen || first || (tray && !shown)) open();
   await working;
+}
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+/** Asks the running worker to do something through its status page (same secret and header the page uses). */
+async function askRunning(body) {
+  const { port, token } = JSON.parse(readFileSync(UI_FILE, "utf8"));
+  const response = await fetch(`http://127.0.0.1:${port}/api/action`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Hdw-UI": "1", Cookie: `hdw_ui=${token}` },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (!data.ok) throw new Error(data.error);
+  return data.state?.notice?.text || "ส่งคำสั่งแล้ว";
+}
+
+/** After an update: the old worker is ending; start the new code once it is gone, the same way it was started. */
+async function afterUpdate(oldPid) {
+  for (let i = 0; i < 120 && oldPid && alive(oldPid); i++) await sleep(500);
+  await sleep(1500);
+  if (await holder()) return;
+  try {
+    if (registered()) { log(`เปิด worker เวอร์ชัน ${VERSION}: ${await install()}`); return; }
+  } catch (error) {
+    log(`ตั้งให้เปิดเองใหม่ไม่ได้ (${error.message}) เปิดตรงๆ แทน`);
+  }
+  spawn(process.execPath, [BIN, "tray"], { cwd: ROOT, detached: true, stdio: "ignore", windowsHide: true }).unref();
+  log(`เปิด worker เวอร์ชัน ${VERSION} แล้ว`);
+}
+
+async function update() {
+  const release = await latestRelease();
+  if (!newer(release.version, VERSION)) return say(`เป็นเวอร์ชันล่าสุดแล้ว (v${VERSION})`);
+  say(`มีเวอร์ชันใหม่ v${release.version} (ตอนนี้ v${VERSION})${release.page ? ` • ${release.page}` : ""}`);
+  if (args.includes("--check")) return;
+  if (isDev()) return say("โฟลเดอร์นี้เป็น git checkout: อัปเดตด้วย git pull");
+  const running = await holder();
+  if (running && uiAddress()) return say(await askRunning({ do: "update-now" }));
+  if (running) return say("worker ทำงานอยู่ (ไม่มีหน้าสถานะ): ปิดก่อนแล้วรันคำสั่งนี้อีกครั้ง");
+  say("กำลังดาวน์โหลดและตรวจ…");
+  await installRelease(release);
+  return say(`อัปเดตเป็น v${release.version} แล้ว`);
 }
 
 async function main() {
   if (command === "run") return serve({ tray: false });
   if (command === "tray") return serve({ tray: true });
   if (command === "open") {
-    const address = uiAddress();
+    const address = (await holder()) ? uiAddress() : null;
     if (address) { openBrowser(address); return say("เปิดหน้าสถานะแล้ว"); }
     say("worker ยังไม่ได้ทำงาน: กำลังเปิด (ปิดหน้าต่างนี้ได้ถ้าติดตั้งให้เปิดเองไว้แล้ว ให้ใช้เมนู Start › Homeday AI Worker แทน)");
     args.push("--open");
@@ -104,7 +158,7 @@ async function main() {
   if (command === "status") {
     setQuiet(true);
     const engines = detect();
-    const pid = runningPid();
+    const pid = (await holder())?.pid || 0;
     const auto = installed();
     say(`Homeday AI Worker ${VERSION} • ${pid ? `ทำงานอยู่ (pid ${pid})` : "ไม่ได้ทำงาน"}${auto === null ? "" : auto ? " • เปิดเองตอนล็อกอิน" : " • ยังไม่ได้ตั้งให้เปิดเอง (install)"}`, "");
     for (const e of Object.values(engines)) {
@@ -119,15 +173,18 @@ async function main() {
     say("", `ตั้งค่า: ${CONFIG}`, `บันทึก: ${LOG}`);
     return;
   }
-  if (command === "install") return say(install(), `บันทึกการทำงาน: ${LOG}`);
-  if (command === "uninstall") return say(uninstall());
+  if (command === "install") return say(await install(), `บันทึกการทำงาน: ${LOG}`);
+  if (command === "uninstall") return say(await uninstall());
   if (command === "logs") {
     if (!existsSync(LOG)) return say("ยังไม่มีบันทึก");
     const lines = readFileSync(LOG, "utf8").trimEnd().split(/\r?\n/);
     return say(...lines.slice(-Math.max(1, Number(args[0]) || 40)));
   }
+  if (command === "update") return update();
+  if (command === "after-update") return afterUpdate(Number(args[0]) || 0);
   if (command === "--version" || command === "version") return say(VERSION);
   say(readFileSync(new URL(import.meta.url), "utf8").split("*/")[0].replace(/^#!.*\n\/\*\n?/, "").replace(/^ \* ?/gm, "").trim());
 }
 
-main().catch((error) => { console.error(error.message || error); process.exit(1); });
+// exitCode, not exit(): exiting while fetch still holds a connection trips a libuv assertion on Windows (Node 23)
+main().catch((error) => { console.error(error.message || error); process.exitCode = 1; setTimeout(() => process.exit(1), 3000).unref(); });

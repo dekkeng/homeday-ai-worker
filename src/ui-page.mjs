@@ -55,7 +55,11 @@ async function act(body) {
   busy = false; draw();
 }
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-do]"); if (!b) return; const d = { ...b.dataset }; if (d.confirm && !confirm(d.confirm)) return; delete d.confirm; act(d); });
-document.addEventListener("change", (e) => { const t = e.target; if (t.dataset.enable) act({ do: "enable", url: t.dataset.enable, value: t.checked }); if (t.id === "conc") act({ do: "concurrency", value: t.value }); if (t.id === "auto") act({ do: "autostart", value: t.checked }); });
+document.addEventListener("change", (e) => { const t = e.target; if (t.dataset.enable) act({ do: "enable", url: t.dataset.enable, value: t.checked }); if (t.id === "conc") act({ do: "concurrency", value: t.value }); if (t.id === "auto") act({ do: "autostart", value: t.checked }); if (t.id === "autoup") act({ do: "autoupdate", value: t.checked }); if (t.id === "autoconn") act({ do: "autoconnect", value: t.checked }); });
+const updateLine = (u) => u.status === "checking" ? "กำลังตรวจ…" : u.status === "waiting" ? "จะอัปเดตเป็น v" + esc(u.latest) + " เมื่องานที่ทำอยู่เสร็จ (ระหว่างนี้ไม่รับงานใหม่)"
+  : u.status === "installing" ? "กำลังอัปเดตเป็น v" + esc(u.latest) + "…" : u.status === "restarting" ? "อัปเดตแล้ว กำลังเปิดใหม่…"
+  : u.status === "available" ? "มีเวอร์ชันใหม่ v" + esc(u.latest) : u.status === "dev" ? "มี v" + esc(u.latest) + " (โฟลเดอร์นี้เป็น git checkout: ใช้ git pull)"
+  : u.status === "error" ? '<span style="color:var(--red)">' + esc(u.message) + "</span>" : u.checkedAt ? "เป็นเวอร์ชันล่าสุด • ตรวจเมื่อ " + ago(u.checkedAt) : "ตรวจทุก 6 ชั่วโมง";
 $("addb").onclick = () => { const v = $("addv").value.trim(); if (v) { act({ do: "add", value: v }); $("addv").value = ""; } };
 $("addv").onkeydown = (e) => { if (e.key === "Enter") $("addb").click(); };
 const appBadge = (a) => a.linking ? '<span class="badge blue">รอกดอนุญาตในเบราว์เซอร์…</span>'
@@ -79,14 +83,19 @@ function draw() {
     + (e.ready ? '<span class="badge green">พร้อม</span>' : '<span class="badge">ไม่พร้อม</span>')
     + (!e.installed ? '<button class="primary" data-do="install-engine" data-engine="' + e.id + '">ติดตั้ง</button>' : '<button ' + (e.ready ? "" : 'class="primary"') + ' data-do="login" data-engine="' + e.id + '">' + (e.ready ? "เปลี่ยนบัญชี" : "ล็อกอิน") + "</button>") + "</div>").join("");
   $("apps").innerHTML = S.apps.length ? S.apps.map((a) => '<div class="item">'
-    + (a.connected ? '<label class="switch" title="เปิด/ปิดรับงานจากระบบนี้"><input type="checkbox" data-enable="' + esc(a.url) + '"' + (a.enabled ? " checked" : "") + "><span></span></label>" : '<span style="width:38px"></span>')
+    + '<label class="switch" title="' + (a.connected ? "เปิด/ปิดรับงานจากระบบนี้" : "เปิด = เชื่อมต่อเองตอนเปิด worker") + '"><input type="checkbox" data-enable="' + esc(a.url) + '"' + (a.enabled ? " checked" : "") + "><span></span></label>"
     + '<div class="grow"><div class="name">' + esc(a.name) + ' <span class="muted small">' + esc(a.host) + "</span></div>"
     + '<div class="small muted">' + (a.connected ? (a.running ? "กำลังทำ " + a.running + " งาน • " : "") + "ติดต่อล่าสุด " + ago(a.lastOkAt) : "กดเชื่อมต่อ แล้วอนุญาตในเบราว์เซอร์ด้วยบัญชีของคุณ") + (a.message && a.status !== "active" ? " • " + esc(a.message) : "") + "</div></div>"
     + appBadge(a)
     + (!a.connected || a.status === "revoked" ? '<button class="primary" data-do="connect" data-url="' + esc(a.url) + '"' + (a.linking ? " disabled" : "") + ">เชื่อมต่อ</button>" : '<button data-do="connect" data-url="' + esc(a.url) + '" title="เชื่อมใหม่ (เช่น เปลี่ยนบัญชีในระบบ)">เชื่อมใหม่</button>')
     + '<button class="danger" data-do="remove" data-url="' + esc(a.url) + '" data-confirm="ลบ ' + esc(a.name) + ' ออกจากเครื่องนี้?">ลบ</button></div>').join("") : '<div class="muted">ยังไม่มี เพิ่มด้านล่าง</div>';
   if (!busy && document.activeElement?.id !== "conc") $("settings").innerHTML = '<div class="item"><div class="grow"><div class="name">ทำพร้อมกันได้</div><div class="small muted">งานที่รันพร้อมกันบนเครื่องนี้ (รวมทุกระบบ) มากไปจะกินโควตาเร็ว</div></div><select id="conc">' + [1, 2, 3, 4].map((n) => "<option" + (n === S.concurrency ? " selected" : "") + ">" + n + "</option>").join("") + "</select></div>"
+    + '<div class="item"><div class="grow"><div class="name">เชื่อมต่ออัตโนมัติ</div><div class="small muted">ทุกครั้งที่เปิด worker เปิดหน้าอนุญาตของระบบที่ยังไม่ได้เชื่อม (หรือคีย์ถูกยกเลิก) ให้เอง ระบบที่ไม่ต้องการ ปิดสวิตช์หรือลบออก</div></div><label class="switch"><input type="checkbox" id="autoconn"' + (S.autoConnect ? " checked" : "") + "><span></span></label></div>"
     + (S.autostart === null ? "" : '<div class="item"><div class="grow"><div class="name">เปิดเองตอนเปิดเครื่อง</div><div class="small muted">เริ่มทำงานพร้อมไอคอนที่มุมจอทุกครั้งที่ล็อกอิน</div></div><label class="switch"><input type="checkbox" id="auto"' + (S.autostart ? " checked" : "") + "><span></span></label></div>")
+    + '<div class="item"><div class="grow"><div class="name">เวอร์ชัน ' + esc(S.version) + '</div><div class="small muted">' + updateLine(S.update) + "</div></div>"
+    + (S.update.status === "available" || S.update.status === "error" && S.update.latest && S.update.latest !== S.version ? '<button class="primary" data-do="update-now">อัปเดตเลย</button>' : "")
+    + '<button data-do="check-update"' + (["checking", "installing", "restarting"].includes(S.update.status) ? " disabled" : "") + ">ตรวจอัปเดต</button></div>"
+    + '<div class="item"><div class="grow"><div class="name">อัปเดตอัตโนมัติ</div><div class="small muted">ติดตั้งเวอร์ชันใหม่เองเมื่อว่างงาน แล้วเปิดใหม่ (งานช่วงนั้นไปใช้ API ชั่วครู่)</div></div><label class="switch"><input type="checkbox" id="autoup"' + (S.update.auto ? " checked" : "") + "><span></span></label></div>"
     + '<div class="item"><div class="grow"><div class="name">ปิด worker</div><div class="small muted">หยุดทั้งหมดจนกว่าจะเปิดใหม่ (เมนู Start › Homeday AI Worker) ระหว่างนั้นงานไปใช้ API</div></div><button class="danger" data-do="quit" data-confirm="ปิด Homeday AI Worker?">ปิด</button></div>';
   $("jobs").innerHTML = (S.running.length || S.recent.length) ? "<table><tr><th>ระบบ</th><th>งาน</th><th>AI</th><th>ผล</th><th>เมื่อ</th></tr>"
     + S.running.map((r) => "<tr><td>" + esc(r.app) + "</td><td>" + esc(r.label) + "</td><td>" + esc(r.engine + " " + r.model) + '</td><td><span class="badge blue">กำลังทำ ' + Math.round((Date.now() - r.startedAt) / 1000) + " วิ</span></td><td>" + time(r.startedAt) + "</td></tr>").join("")

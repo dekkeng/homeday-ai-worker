@@ -7,6 +7,9 @@ function Say($t) { Write-Host $t }
 function Fail($t) { Write-Host ''; Write-Host $t -ForegroundColor Red; exit 1 }
 function Refresh-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
 function Ask($q) { $a = Read-Host "$q (Y/n)"; return ($a -eq '' -or $a -match '^[yYใ]') }
+# Runs a native command with stderr dropped. Windows PowerShell 5.1 turns redirected stderr lines into
+# errors, which 'Stop' above would make fatal (codex login status prints "Logged in using ChatGPT" there).
+function Invoke-Quiet([scriptblock]$Cmd) { $ErrorActionPreference = 'Continue'; & $Cmd 2>$null | Out-String }
 Remove-Item Env:ANTHROPIC_API_KEY, Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
 
 Say ''
@@ -28,7 +31,7 @@ if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
   if (Ask '      ยังไม่มี ติดตั้ง Claude Code ไหม') { npm install -g @anthropic-ai/claude-code; Refresh-Path }
 }
 if (Get-Command claude -ErrorAction SilentlyContinue) {
-  $s = (claude auth status 2>$null) | Out-String
+  $s = Invoke-Quiet { claude auth status }
   if ($s -notmatch '"loggedIn":\s*true') { Say '      ล็อกอินด้วยบัญชี Claude ที่จ่ายรายเดือน (เบราว์เซอร์จะเปิด)'; claude auth login --claudeai }
 }
 
@@ -37,7 +40,7 @@ if (-not (Get-Command codex -ErrorAction SilentlyContinue)) {
   if (Ask '      ยังไม่มี ติดตั้ง Codex ไหม') { npm install -g @openai/codex; Refresh-Path }
 }
 if (Get-Command codex -ErrorAction SilentlyContinue) {
-  codex login status 2>$null | Out-Null
+  Invoke-Quiet { codex login status } | Out-Null
   if ($LASTEXITCODE -ne 0) { Say '      ล็อกอิน ChatGPT (เลือก Sign in with ChatGPT)'; codex login }
 }
 
@@ -48,8 +51,8 @@ node "$Root\bin\homeday-ai-worker.mjs" install
 if ($LASTEXITCODE -ne 0) { Fail 'ตั้งให้เปิดเองไม่สำเร็จ ดูข้อความด้านบน' }
 
 Say '[5/5] เชื่อมกับระบบ'
-Say '      หน้าสถานะจะเปิดในเบราว์เซอร์ (ไอคอน H ที่มุมขวาล่าง): กด "เชื่อมต่อ" ที่ My Homeday / Content OS'
-Say '      แล้วกด "อนุญาต" ในหน้าของระบบนั้นด้วยบัญชีของคุณ'
+Say '      เบราว์เซอร์จะเปิดหน้าอนุญาตของ My Homeday / Content OS ให้เอง: ล็อกอินด้วยบัญชีของคุณแล้วกด "อนุญาต"'
+Say '      (ระบบที่ยังไม่ได้เชื่อมจะเปิดให้เองทุกครั้งที่เปิด worker ระบบที่ไม่ใช้ ปิดสวิตช์หรือลบในหน้าสถานะ)'
 Start-Sleep -Seconds 4
 node "$Root\bin\homeday-ai-worker.mjs" open | Out-Null
 Say ''

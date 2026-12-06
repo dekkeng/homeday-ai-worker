@@ -5,13 +5,14 @@ import { createServer } from "node:http";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { call } from "./client.mjs";
-import { addConnection, concurrencyOf, readConfig, removeConnection, setSettings, updateConnection } from "./config.mjs";
+import { addConnection, autoConnects, concurrencyOf, readConfig, removeConnection, setSettings, updateConnection } from "./config.mjs";
 import { command, withoutKeys } from "./engines/common.mjs";
 import { parseKey } from "./key.mjs";
 import { discover, endpointOf, linkViaBrowser, openBrowser } from "./link.mjs";
 import { host, log } from "./log.mjs";
 import { HOME, LOG, PROTOCOL, VERSION, ensureHome } from "./paths.mjs";
 import { install, installed, uninstall } from "./service.mjs";
+import { autoUpdate, checkNow, isDev, updater } from "./update.mjs";
 import { hub } from "./worker.mjs";
 import { PAGE } from "./ui-page.mjs";
 
@@ -73,8 +74,13 @@ export function stateOf() {
     startedAt: hub.startedAt,
     paused: config.paused,
     concurrency: concurrencyOf(config),
+    autoConnect: autoConnects(config),
     autostart,
     platform: process.platform,
+    update: {
+      latest: updater.latest, status: updater.status, message: updater.message, checkedAt: updater.checkedAt,
+      page: updater.page, auto: autoUpdate(), dev: isDev(),
+    },
     engines: Object.values(hub.engines).map((e) => ({
       id: e.id, label: e.label, installed: Boolean(e.bin), ready: e.ready, version: e.status?.version || "", plan: e.status?.plan || "",
       account: e.status?.account || "", warning: e.status?.warning || "",
@@ -95,15 +101,50 @@ export function stateOf() {
   };
 }
 
-/** Signs in on an app in the browser and connects it (in the background; the page shows the result). */
-function connect(url) {
+/**
+ * Signs in on an app in the browser and connects it (in the background; the page shows the result). Saying no on
+ * the app's allow page switches the app off, so the worker stops opening it by itself (its switch turns it back on).
+ * auto: started by the worker, not a button; offline() is called when the app could not be reached.
+ */
+function connect(url, { auto = false, offline = () => {}, open } = {}) {
   if (linking.has(url)) return;
   linking.set(url, Date.now());
-  say("เปิดเบราว์เซอร์แล้ว: ล็อกอินในระบบนั้น (ถ้ายังไม่ได้ล็อกอิน) แล้วกด “อนุญาต”");
-  linkViaBrowser(url)
+  const name = readConfig().connections.find((c) => c.url === url)?.name || host(url);
+  if (!auto) say("เปิดเบราว์เซอร์แล้ว: ล็อกอินในระบบนั้น (ถ้ายังไม่ได้ล็อกอิน) แล้วกด “อนุญาต”");
+  linkViaBrowser(url, open ? { open } : {})
     .then((entry) => say(`เชื่อมกับ ${entry.name} แล้ว${entry.account ? ` (บัญชี ${entry.account})` : ""}`))
-    .catch((error) => say(`เชื่อม ${host(url)} ไม่สำเร็จ: ${error.message}`, false))
+    .catch((error) => {
+      if (error.denied) {
+        updateConnection(url, { enabled: false });
+        log(`${name}: ไม่อนุญาต จึงปิดไว้ (จะไม่เปิดหน้าเชื่อมต่อเองอีก เปิดสวิตช์ในหน้าสถานะเพื่อเชื่อมใหม่)`);
+        return say(`${name}: ไม่ได้อนุญาต ปิดไว้แล้ว (เปิดสวิตช์เมื่อจะเชื่อม)`, false);
+      }
+      if (auto && error.offline) { log(`เชื่อมต่อ ${name} อัตโนมัติ: ${error.message} จะลองใหม่`); return offline(); }
+      if (auto) log(`เชื่อมต่อ ${name} อัตโนมัติไม่สำเร็จ: ${error.message}`);
+      say(`เชื่อม ${name} ไม่สำเร็จ: ${error.message}`, false);
+    })
     .finally(() => { linking.delete(url); hub.emit("change"); });
+}
+
+/**
+ * When the worker starts: opens the allow page of every app listed and switched on but not connected, all at once
+ * (signed in already, each takes one click), and of any app whose key turns out revoked (once a run). The apps
+ * cannot be reached right after signing in to the computer, before the network is up: tried again every minute.
+ * Off with the "เชื่อมต่ออัตโนมัติ" setting. open: how a page is opened (tests).
+ */
+export function startAutoConnect({ delay = 3000, retryMs = 60_000, open } = {}) {
+  const tried = new Set();
+  const revoked = new Set();
+  const attempt = (url, left = 10) => {
+    const config = readConfig();
+    const app = config.connections.find((c) => c.url === url);
+    if (!autoConnects(config) || !app?.enabled || linking.has(url)) return;
+    if (!tried.has(url)) log(`เชื่อมต่อ ${app.name} อัตโนมัติ: เปิดหน้าอนุญาตในเบราว์เซอร์ (กด “อนุญาต”)`);
+    tried.add(url);
+    connect(url, { auto: true, open, offline: () => left > 1 && setTimeout(() => attempt(url, left - 1), retryMs).unref() });
+  };
+  setTimeout(() => { for (const c of readConfig().connections) if (!c.token) attempt(c.url); }, delay).unref();
+  hub.on("revoked", (url) => { if (!revoked.has(url)) { revoked.add(url); tried.delete(url); attempt(url); } });
 }
 
 async function act(body) {
@@ -113,7 +154,13 @@ async function act(body) {
     case "pause": setSettings({ paused: true }); log("หยุดรับงานชั่วคราวจากหน้าสถานะ"); return say("หยุดรับงานแล้ว งานจะไปใช้ API จนกว่าจะเปิดรับอีกครั้ง");
     case "resume": setSettings({ paused: false }); log("เปิดรับงานอีกครั้ง"); return say("เปิดรับงานแล้ว");
     case "concurrency": setSettings({ concurrency: body.value }); return say(`ทำพร้อมกันได้ ${concurrencyOf(readConfig())} งาน`);
-    case "enable": if (!app) throw new Error("ไม่พบระบบนี้"); updateConnection(app.url, { enabled: Boolean(body.value) }); return say(`${app.name}: ${body.value ? "เปิดรับงาน" : "ปิดไว้ (งานของระบบนี้ไปใช้ API)"}`);
+    case "enable": {
+      if (!app) throw new Error("ไม่พบระบบนี้");
+      updateConnection(app.url, { enabled: Boolean(body.value) });
+      if (body.value && !app.token) return connect(app.url);
+      return say(`${app.name}: ${body.value ? "เปิดรับงาน" : app.token ? "ปิดไว้ (งานของระบบนี้ไปใช้ API)" : "ปิดไว้ (ไม่เชื่อมต่อเองตอนเปิด worker)"}`);
+    }
+    case "autoconnect": setSettings({ autoConnect: Boolean(body.value) }); return say(body.value ? "จะเชื่อมทุกระบบที่ยังไม่ได้เชื่อมเองทุกครั้งที่เปิด worker" : "ปิดการเชื่อมต่ออัตโนมัติแล้ว (กดเชื่อมต่อเองได้)");
     case "connect": if (!app) throw new Error("ไม่พบระบบนี้"); return connect(app.url);
     case "remove": {
       if (!app) throw new Error("ไม่พบระบบนี้");
@@ -147,9 +194,12 @@ async function act(body) {
       return say(manual || "เปิดหน้าต่างติดตั้งแล้ว เสร็จแล้วกด “ล็อกอิน” และ “ตรวจใหม่”");
     }
     case "redetect": hub.redetect(); return say("ตรวจ Claude Code และ Codex ใหม่แล้ว");
+    case "check-update": return say(await checkNow());
+    case "update-now": return say(await checkNow({ apply: true }));
+    case "autoupdate": setSettings({ autoUpdate: Boolean(body.value) }); return say(body.value ? "อัปเดตอัตโนมัติเมื่อมีเวอร์ชันใหม่" : "ปิดอัปเดตอัตโนมัติแล้ว (กดอัปเดตเองในหน้านี้ได้)");
     case "autostart": {
-      if (body.value) say(install({ start: false }));
-      else { uninstall({ stop: false }); say("จะไม่เปิดเองตอนเปิดเครื่องแล้ว"); }
+      if (body.value) say(await install({ start: false }));
+      else { await uninstall({ stop: false }); say("จะไม่เปิดเองตอนเปิดเครื่องแล้ว"); }
       return refreshAutostart();
     }
     case "quit": setTimeout(() => hub.quit?.(), 200); return say("กำลังปิด worker");

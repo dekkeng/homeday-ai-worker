@@ -27,7 +27,7 @@ export function endpointOf(address) {
 /** Asks the app who it is and where its "allow this computer" page is (GET on the endpoint, no token). */
 export async function discover(endpoint) {
   const response = await fetch(endpoint, { headers: { "User-Agent": "homeday-ai-worker" }, redirect: "error", signal: AbortSignal.timeout(15_000) }).catch((error) => {
-    throw new Error(`ติดต่อ ${host(endpoint)} ไม่ได้ (${error.cause?.code || error.message})`);
+    throw Object.assign(new Error(`ติดต่อ ${host(endpoint)} ไม่ได้ (${error.cause?.code || error.message})`), { offline: true });
   });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data || data.protocol !== 1 || typeof data.link !== "string") throw new Error(`${host(endpoint)} ยังไม่รองรับการเชื่อมผ่านเบราว์เซอร์ ให้สร้างคีย์ในเมนูของระบบแล้ววางแทน`);
@@ -80,7 +80,7 @@ export async function linkViaBrowser(address, { open = openBrowser, name = hostn
       if (url.searchParams.get("state") !== state) return reply(400, page("ลิงก์ไม่ถูกต้อง", "หน้านี้ไม่ได้มาจากการเชื่อมต่อที่เครื่องนี้เริ่มไว้", false));
       if (url.searchParams.get("error")) {
         reply(200, page("ยกเลิกแล้ว", `ไม่ได้เชื่อม ${escape(app.name)} กับเครื่องนี้`, false));
-        return finish(new Error("ยกเลิกที่หน้าอนุญาต"));
+        return finish(Object.assign(new Error("ยกเลิกที่หน้าอนุญาต"), { denied: true }));
       }
       try {
         const response = await fetch(endpoint, {

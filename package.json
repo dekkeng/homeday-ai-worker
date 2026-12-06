@@ -1,0 +1,17 @@
+{
+  "name": "homeday-ai-worker",
+  "version": "1.0.0",
+  "description": "Runs the AI requests of Homeday's apps (Content OS, Homeday CRM, …) on your own computer with your own Claude plan. Polls each connected app over HTTPS with its secret key; no port is opened.",
+  "type": "module",
+  "private": true,
+  "bin": { "homeday-ai-worker": "bin/homeday-ai-worker.mjs" },
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node bin/homeday-ai-worker.mjs run",
+    "status": "node bin/homeday-ai-worker.mjs status",
+    "service:install": "node bin/homeday-ai-worker.mjs install",
+    "service:uninstall": "node bin/homeday-ai-worker.mjs uninstall",
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "license": "UNLICENSED"
+}

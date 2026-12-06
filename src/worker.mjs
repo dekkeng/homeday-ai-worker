@@ -1,0 +1,216 @@
+import { EventEmitter } from "node:events";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { call } from "./client.mjs";
+import { concurrencyOf, ensureConfig, readConfig, workingConnections } from "./config.mjs";
+import { ENGINES, detect } from "./engines/index.mjs";
+import { LIMIT_RE, resetTime } from "./limits.mjs";
+import { host, log } from "./log.mjs";
+import { LOCK, PROTOCOL, VERSION, ensureHome } from "./paths.mjs";
+
+const POLL_MS = 3000;
+const PROGRESS_MS = 2500;
+const RUN_LIMIT_MS = 20 * 60_000;
+const BLOCK_TYPES = new Set(["text", "image", "document"]);
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/**
+ * What the running worker knows, for the status page and the tray: the engines found, each app's last answer, the
+ * jobs running and the last ones done. Emits "change" when something worth showing changed.
+ */
+export const hub = Object.assign(new EventEmitter(), {
+  startedAt: Date.now(),
+  engines: {},
+  /** url → { status: "active" | "limited" | "revoked" | "error", message, lastOkAt, limitedUntil } */
+  apps: new Map(),
+  running: new Map(),
+  recent: [],
+  redetect: () => {},
+});
+const changed = () => hub.emit("change");
+
+/** The pid of the worker running now, or 0. */
+export function runningPid() {
+  try {
+    const pid = Number(readFileSync(LOCK, "utf8"));
+    if (!pid) return 0;
+    process.kill(pid, 0);
+    return pid;
+  } catch {
+    return 0;
+  }
+}
+
+function takeLock() {
+  const pid = runningPid();
+  if (pid && pid !== process.pid) { log(`มี worker ทำงานอยู่แล้ว (pid ${pid}) ปิดตัวนี้`); process.exit(0); }
+  ensureHome();
+  writeFileSync(LOCK, String(process.pid));
+  process.on("exit", () => { try { if (readFileSync(LOCK, "utf8") === String(process.pid)) rmSync(LOCK); } catch { /* ignore */ } });
+}
+
+/** What the worker tells each app about itself at every poll (PROTOCOL.md "info"). */
+function infoOf(engines, concurrency) {
+  const ready = Object.values(engines).filter((e) => e.ready);
+  return {
+    name: hostname(),
+    worker: VERSION,
+    protocol: PROTOCOL,
+    engines: ready.map((e) => e.id).join(","),
+    claude: engines.claude?.ready ? engines.claude.status.version : "",
+    codex: engines.codex?.ready ? engines.codex.status.version : "",
+    plan: ready.map((e) => `${e.id}:${e.status.plan || "?"}`).join(" "),
+    concurrency,
+    os: process.platform,
+  };
+}
+
+/**
+ * Runs one job on its engine and reports back to the app it came from: its text as it is written (progress, which
+ * also says whether the app still wants it), then the answer or the error (finish).
+ */
+async function runJob(connection, job, engines, running, key) {
+  const server = (action, body) => call(connection, action, body);
+  const engineId = job.engine || "claude";
+  const engine = ENGINES[engineId];
+  const found = engines[engineId];
+  const started = Date.now();
+  const where = `${connection.name || host(connection.url)} #${job.id} ${job.label || ""}`.trim();
+  let kill = null;
+  let stopped = "";
+  const app = connection.name || host(connection.url);
+  running.set(key, { app, id: job.id, label: job.label || "", engine: engineId, model: job.model || "", startedAt: started, kill: (reason) => { stopped = reason; kill?.(reason); } });
+  changed();
+  let text = "";
+  let sent = 0;
+  const progress = setInterval(async () => {
+    if (Date.now() - started > RUN_LIMIT_MS) { running.get(key)?.kill("ใช้เวลานานเกิน 20 นาที"); return; }
+    if (text.length === sent) return;
+    sent = text.length;
+    const reply = await server("progress", { id: job.id, output: text }).catch(() => null);
+    if (reply && reply.keep === false) running.get(key)?.kill("ระบบยกเลิกงานนี้แล้ว");
+  }, PROGRESS_MS);
+  let result;
+  try {
+    if (!engine || !found?.ready) throw new Error(`เครื่องนี้ใช้ ${engine?.LABEL || engineId} ไม่ได้ (ไม่ได้ติดตั้งหรือยังไม่ได้ล็อกอิน)`);
+    let input = null;
+    if (job.input) {
+      const reply = await server("input", { id: job.id });
+      input = (Array.isArray(reply.content) ? reply.content : []).filter((block) => block && BLOCK_TYPES.has(block.type));
+      if (!input.length) throw new Error("ไม่ได้รับไฟล์แนบของงานจากระบบ");
+    }
+    if (stopped) throw new Error(stopped);
+    result = await engine.runJob(found.bin, job, { input, onText: (t) => { text = t; }, register: (fn) => { kill = fn; if (stopped) fn(stopped); } });
+  } catch (error) {
+    result = { output: "", error: stopped || error?.message || String(error), detail: "", usage: {}, model: job.model || "", sources: [], searches: 0 };
+  } finally {
+    clearInterval(progress);
+  }
+  const failed = Boolean(result.error);
+  const limited = failed && LIMIT_RE.test(`${result.error} ${result.detail || ""}`);
+  const resetsAt = limited ? resetTime(`${result.error} ${result.detail || ""}`) : "";
+  const usage = { ...(result.usage || {}), duration_ms: Date.now() - started, searches: result.searches, engine: engineId };
+  await server("finish", {
+    id: job.id,
+    output: result.output,
+    model: result.model,
+    engine: engineId,
+    usage,
+    sources: result.sources.slice(0, 400),
+    searches: result.searches,
+    ...(failed ? { error: result.error.slice(0, 1500), limited, ...(resetsAt ? { resetsAt } : {}) } : {}),
+  }).catch((error) => log(`ส่งผลงาน ${where} ไม่สำเร็จ: ${error.message}`));
+  const seconds = Math.round((Date.now() - started) / 1000);
+  hub.recent.unshift({ app, id: job.id, label: job.label || "", engine: engineId, model: result.model || job.model || "", at: started, seconds, ok: !failed, error: failed ? result.error.slice(0, 300) : "", chars: result.output.length, searches: result.searches || 0 });
+  hub.recent.length = Math.min(hub.recent.length, 40);
+  log(failed ? `✗ ${where}: ${result.error.slice(0, 300)}${limited ? " (โควตาแพ็กเกจหมด: ระบบจะใช้ API แทนจนกว่าจะรีเซ็ต)" : ""}`
+    : `✓ ${where}: ${result.output.length.toLocaleString()} ตัวอักษร ใน ${seconds} วิ (${result.model}${result.searches ? ` • ค้นเว็บ ${result.searches} ครั้ง` : ""}${result.sources.length ? ` • ลิงก์ ${result.sources.length}` : ""})`);
+}
+
+/**
+ * The worker: asks every connected app for work every few seconds, runs what it is given on the engine the job
+ * names, at most `concurrency` jobs at a time over all apps. `stop` (an AbortSignal) ends it, for tests.
+ */
+export async function startWorker({ stop, lock = true } = {}) {
+  if (lock) takeLock();
+  ensureConfig();
+  let engines = detect();
+  hub.engines = engines;
+  let detectedAt = Date.now();
+  hub.redetect = () => { engines = detect(); hub.engines = engines; detectedAt = Date.now(); changed(); return engines; };
+  const describe = () => Object.values(engines).map((e) => `${e.label}: ${e.ready ? `${e.status.version}${e.status.plan ? ` (${e.status.plan})` : ""}` : e.bin ? "ยังไม่ได้ล็อกอิน" : "ไม่ได้ติดตั้ง"}`).join(" • ");
+  log(`Homeday AI Worker ${VERSION} • ${describe()}`);
+  for (const e of Object.values(engines)) if (e.status?.warning) log(`คำเตือน: ${e.status.warning}`);
+  const running = hub.running;
+  const states = new Map();
+  let shown = null;
+  const quit = () => { log("ปิด worker"); for (const run of running.values()) run?.kill?.("ปิด worker"); hub.emit("quit"); setTimeout(() => process.exit(0), 300); };
+  hub.quit = quit;
+  if (lock) { process.on("SIGINT", quit); process.on("SIGTERM", quit); }
+
+  while (!stop?.aborted) {
+    // a CLI signed in or out meanwhile
+    if (Date.now() - detectedAt > 10 * 60_000) {
+      detectedAt = Date.now();
+      const before = describe();
+      hub.redetect();
+      if (describe() !== before) log(`เปลี่ยนแปลง: ${describe()}`);
+    }
+    if (!Object.values(engines).some((e) => e.ready)) {
+      if (shown !== "none") { shown = "none"; log("ยังไม่มีตัวไหนพร้อม: ล็อกอิน Claude Code (claude auth login) หรือ Codex (codex login) แล้วรอสักครู่"); }
+      // checked again soon: the status page's buttons sign in, and redetect() wakes this up
+      for (let i = 0; i < (stop ? 2 : 15) && !Object.values(engines).some((e) => e.ready); i++) await sleep(stop ? 100 : 1000);
+      if (!Object.values(engines).some((e) => e.ready)) detectedAt = Date.now() - 9.5 * 60_000;
+      continue;
+    }
+    // read every round: `add` and `remove` take effect without a restart
+    const config = readConfig();
+    const concurrency = concurrencyOf(config);
+    const list = workingConnections(config);
+    const names = config.paused ? "paused" : list.map((c) => c.name || host(c.url)).join(", ");
+    if (names !== shown) {
+      shown = names;
+      log(config.paused ? "หยุดรับงานชั่วคราว (งานไปที่ API จนกว่าจะเปิดรับอีกครั้ง)" : list.length ? `รับงานจาก: ${names}` : "ยังไม่ได้เชื่อมกับระบบไหน: เปิดหน้าสถานะ (homeday-ai-worker open) แล้วกดเชื่อมต่อ");
+      changed();
+    }
+    for (const url of hub.apps.keys()) if (!list.some((c) => c.url === url)) hub.apps.delete(url);
+    const info = infoOf(engines, concurrency);
+    for (const connection of list) {
+      const state = states.get(connection.url) || { nextAt: 0, failures: 0, last: "", token: "" };
+      if (state.token !== connection.token) Object.assign(state, { nextAt: 0, failures: 0, last: "", token: connection.token });
+      states.set(connection.url, state);
+      if (Date.now() < state.nextAt) continue;
+      const label = connection.name || host(connection.url);
+      try {
+        const mine = [...running.keys()].filter((key) => key.startsWith(`${connection.url}#`)).map((key) => Number(key.slice(connection.url.length + 1)));
+        const reply = await call(connection, "poll", { free: Math.max(0, concurrency - running.size), running: mine, info });
+        state.failures = 0;
+        const now = reply.limitedUntil && new Date(reply.limitedUntil) > new Date() ? "limited" : reply.status || "active";
+        hub.apps.set(connection.url, { status: now, message: "", lastOkAt: Date.now(), limitedUntil: now === "limited" ? reply.limitedUntil : null });
+        if (now !== state.last) {
+          changed();
+          state.last = now;
+          log(`${label}: ${now === "active" ? "✓ พร้อมรับงาน" : now === "limited" ? `โควตาแพ็กเกจหมด ถึง ${new Date(reply.limitedUntil).toLocaleString("th-TH")} (งานไปที่ API)` : `สถานะ ${now}`}`);
+        }
+        for (const id of reply.stop || []) running.get(`${connection.url}#${id}`)?.kill?.("ระบบยกเลิกงานนี้แล้ว");
+        for (const job of reply.jobs || []) {
+          const key = `${connection.url}#${job.id}`;
+          if (running.has(key)) continue;
+          log(`→ ${label} #${job.id} ${job.label || ""} (${job.engine || "claude"} ${job.model || ""}${job.tools?.length ? ` • ${job.tools.join(",")}` : ""}${job.input ? " • ไฟล์แนบ" : ""})`);
+          running.set(key, null);
+          runJob(connection, job, engines, running, key).finally(() => { running.delete(key); changed(); });
+        }
+      } catch (error) {
+        state.failures += 1;
+        const before = hub.apps.get(connection.url);
+        hub.apps.set(connection.url, { status: error.revoked ? "revoked" : "error", message: error.message, lastOkAt: before?.lastOkAt || 0, limitedUntil: null });
+        if (before?.status !== (error.revoked ? "revoked" : "error")) changed();
+        if (error.revoked) { state.last = "revoked"; if (state.failures === 1 || state.failures % 100 === 0) log(`${label}: คีย์ถูกยกเลิกแล้ว กดเชื่อมต่อใหม่ในหน้าสถานะ หรือลบออก`); }
+        else if (state.failures === 1 || state.failures % 20 === 0) log(`ติดต่อ ${label} ไม่ได้ (${error.message}) จะลองใหม่เรื่อยๆ`);
+      }
+      state.nextAt = Date.now() + (state.failures ? Math.min(state.last === "revoked" ? 600_000 : 60_000, POLL_MS * 2 ** Math.min(state.failures, 5)) : POLL_MS);
+    }
+    await sleep(stop ? 100 : 1000);
+  }
+  for (const run of running.values()) run?.kill?.("ปิด worker");
+}

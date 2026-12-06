@@ -1,0 +1,45 @@
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+/** A .js/.mjs/.cjs entry runs with this node (also how tests swap in a fake CLI); anything else runs as is. */
+export const command = (bin, args) => (/\.(c|m)?js$/i.test(bin) ? [process.execPath, [bin, ...args]] : [bin, args]);
+
+export const run = (bin, args, options) => spawn(...command(bin, args), { windowsHide: true, ...options });
+export const runSync = (bin, args, options) => spawnSync(...command(bin, args), { encoding: "utf8", windowsHide: true, timeout: 30_000, ...options });
+
+/**
+ * The first candidate that exists, else what `where`/`which` finds. An npm shim (.cmd, .ps1, or the bare sh
+ * script) cannot be spawned without a shell on Windows, so it is turned into the package file it calls.
+ */
+export function findBin(candidates, name, fromShim) {
+  for (const path of candidates.filter(Boolean)) if (existsSync(path)) return path;
+  const found = spawnSync(process.platform === "win32" ? "where.exe" : "which", [name], { encoding: "utf8" });
+  for (const line of (found.stdout || "").split(/\r?\n/).map((item) => item.trim()).filter(Boolean)) {
+    if (process.platform !== "win32" || /\.exe$/i.test(line)) return line;
+    const real = fromShim(join(dirname(line), "node_modules"));
+    if (real && existsSync(real)) return real;
+  }
+  return "";
+}
+
+/** Reads a child's stdout line by line. */
+export function onLines(stream, handle) {
+  let buffer = "";
+  stream.on("data", (chunk) => {
+    buffer += chunk.toString("utf8");
+    let at;
+    while ((at = buffer.indexOf("\n")) >= 0) { handle(buffer.slice(0, at)); buffer = buffer.slice(at + 1); }
+  });
+  return () => { if (buffer) handle(buffer); buffer = ""; };
+}
+
+/** The job asks for web search ("web" in the protocol; the old Claude names are taken too). */
+export const wantsWeb = (job) => (Array.isArray(job.tools) ? job.tools : []).some((tool) => ["web", "WebSearch", "WebFetch"].includes(tool));
+
+/** Removes keys that would make a CLI bill an API account instead of using the plan it is signed in with. */
+export function withoutKeys(keys) {
+  const env = { ...process.env };
+  for (const key of keys) delete env[key];
+  return env;
+}

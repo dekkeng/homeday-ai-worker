@@ -11,7 +11,7 @@ worker ถามแต่ละระบบทุก 3 วินาทีว่�
 
 ## ติดตั้ง (Windows)
 
-1. [ดาวน์โหลด homeday-ai-worker.zip](https://github.com/dekkeng/homeday-ai-worker-releases/releases/latest/download/homeday-ai-worker.zip)
+1. [ดาวน์โหลด homeday-ai-worker.zip](https://github.com/dekkeng/homeday-ai-worker/releases/latest/download/homeday-ai-worker.zip)
    (เวอร์ชันล่าสุดเสมอ) แตกไฟล์ไว้ที่ที่จะไม่ย้าย เช่น `C:\homeday-ai-worker`
 2. ดับเบิลคลิก `install.cmd`: ติดตั้ง Node.js, Claude Code และ/หรือ Codex ให้ถ้ายังไม่มี ให้ล็อกอิน
    ตั้งให้เปิดเองทุกครั้งที่ล็อกอิน Windows แล้วเปิด **หน้าสถานะ** ให้
@@ -30,7 +30,7 @@ worker ถามแต่ละระบบทุก 3 วินาทีว่�
 
 ## อัปเดตอัตโนมัติ
 
-worker ตรวจเวอร์ชันใหม่จาก [homeday-ai-worker-releases](https://github.com/dekkeng/homeday-ai-worker-releases/releases) ทุก 6 ชั่วโมง
+worker ตรวจเวอร์ชันใหม่จาก [GitHub Releases](https://github.com/dekkeng/homeday-ai-worker/releases) ทุก 6 ชั่วโมง
 เมื่อมี: หยุดรับงานใหม่ รองานที่ทำอยู่ให้เสร็จ ดาวน์โหลด ตรวจว่าเปิดได้ แล้วใส่ไฟล์แทนของเดิมในโฟลเดอร์ที่ติดตั้ง
 และเปิดใหม่เอง (ช่วงนั้นงานไปใช้ API ชั่วครู่) ถ้าไม่สำเร็จจะคืนไฟล์เดิมและใช้เวอร์ชันเดิมต่อ
 ปิดได้ที่หน้าสถานะ › ตั้งค่า › **อัปเดตอัตโนมัติ** (ยังกด **ตรวจอัปเดต** / **อัปเดตเลย** เองได้) หรือคำสั่ง `homeday-ai-worker update`
@@ -93,7 +93,6 @@ Codex (`npm i -g @openai/codex`, `codex login`) แล้วในโฟลเ�
 npm run release
 ```
 
-ติด tag `v<version>` ใน repo นี้ และสร้าง release ใน repo public [dekkeng/homeday-ai-worker-releases](https://github.com/dekkeng/homeday-ai-worker-releases)
-(มีแค่ไฟล์แจก repo นี้เป็น private ได้) พร้อม `homeday-ai-worker.zip` ที่ปุ่ม “ดาวน์โหลด” ใน My Homeday และ Content OS ลิงก์ไว้
+ติด tag `v<version>` และสร้าง GitHub release พร้อม `homeday-ai-worker.zip` ที่ปุ่ม “ดาวน์โหลด” ใน My Homeday และ Content OS ลิงก์ไว้
 (`…/releases/latest/download/homeday-ai-worker.zip` ได้เวอร์ชันล่าสุดเสมอ) และ `homeday-ai-worker.tar.gz` ที่ worker ใช้อัปเดตตัวเอง
 โฟลเดอร์ที่เป็น git checkout (มี `.git`) ไม่ถูกเขียนทับ ใช้ `git pull` แทน

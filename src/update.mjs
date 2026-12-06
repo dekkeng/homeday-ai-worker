@@ -6,8 +6,7 @@ import { log } from "./log.mjs";
 import { BIN, HOME, ROOT, VERSION, ensureHome } from "./paths.mjs";
 
 /*
- * Updates itself from the GitHub releases of dekkeng/homeday-ai-worker-releases: a public repo that holds only the
- * release files (this one can stay private). Each release carries homeday-ai-worker.tar.gz (this, for updates) and
+ * Updates itself from the GitHub releases of this repo (public). Each release carries homeday-ai-worker.tar.gz (this, for updates) and
  * homeday-ai-worker.zip (for people, the apps' "ดาวน์โหลด"), both made by `npm run release`. Every few hours the running worker asks for the latest
  * release; when it is newer (and auto-update is on, the default) the worker takes no new jobs, waits for the running
  * ones to finish, downloads the release, checks that it is this package at that version and that it starts, puts
@@ -16,7 +15,7 @@ import { BIN, HOME, ROOT, VERSION, ensureHome } from "./paths.mjs";
  * package.json, committing, pushing, and `npm run release` (scripts/release.mjs, README "สำหรับนักพัฒนา").
  */
 
-export const RELEASES = process.env.HOMEDAY_AI_WORKER_UPDATE_URL || "https://api.github.com/repos/dekkeng/homeday-ai-worker-releases/releases/latest";
+export const RELEASES = process.env.HOMEDAY_AI_WORKER_UPDATE_URL || "https://api.github.com/repos/dekkeng/homeday-ai-worker/releases/latest";
 /** The release file an update downloads. */
 export const ASSET = "homeday-ai-worker.tar.gz";
 const CHECK_MS = 6 * 3600_000;

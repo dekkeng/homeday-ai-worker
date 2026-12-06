@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 /*
- * npm run release: publishes the version in package.json, v<version>, as a release of the public repo
- * dekkeng/homeday-ai-worker-releases (this repo stays private), with two files:
+ * npm run release: publishes the version in package.json, v<version>, as a GitHub release of this repo (public),
+ * with two files:
  *   homeday-ai-worker.zip     what the apps' "ดาวน์โหลด" buttons link to, always the latest:
- *                             https://github.com/dekkeng/homeday-ai-worker-releases/releases/latest/download/homeday-ai-worker.zip
+ *                             https://github.com/dekkeng/homeday-ai-worker/releases/latest/download/homeday-ai-worker.zip
  *   homeday-ai-worker.tar.gz  what running workers update themselves from within 6 hours (src/update.mjs)
- * and tags this repo v<version>. Raise "version" in package.json, commit and push first.
+ * on the tag v<version>. Raise "version" in package.json, commit and push first.
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const DIST_REPO = "dekkeng/homeday-ai-worker-releases";
+export const DIST_REPO = "dekkeng/homeday-ai-worker";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const run = (cmd, args) => execFileSync(cmd, args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const tryRun = (cmd, args) => { try { return run(cmd, args); } catch { return null; } };

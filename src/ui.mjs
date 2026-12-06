@@ -9,9 +9,10 @@ import { addConnection, autoConnects, concurrencyOf, readConfig, removeConnectio
 import { command, withoutKeys } from "./engines/common.mjs";
 import { parseKey } from "./key.mjs";
 import { discover, endpointOf, linkViaBrowser, openBrowser } from "./link.mjs";
-import { host, log } from "./log.mjs";
+import { host, log, stopLogging } from "./log.mjs";
 import { HOME, LOG, PROTOCOL, VERSION, ensureHome } from "./paths.mjs";
-import { install, installed, uninstall } from "./service.mjs";
+import { forgetService, install, installed, uninstall } from "./service.mjs";
+import { uninstallAll } from "./uninstall.mjs";
 import { autoUpdate, checkNow, isDev, updater } from "./update.mjs";
 import { hub } from "./worker.mjs";
 import { PAGE } from "./ui-page.mjs";
@@ -203,6 +204,16 @@ async function act(body) {
       return refreshAutostart();
     }
     case "quit": setTimeout(() => hub.quit?.(), 200); return say("กำลังปิด worker");
+    case "uninstall": {
+      // the jobs end first (their folder is in the data folder), then nothing writes there again
+      for (const run of hub.running.values()) run?.kill?.("ถอนการติดตั้ง worker");
+      await new Promise((done) => setTimeout(done, 1500));
+      stopLogging();
+      const lines = await uninstallAll({ self: true, keepData: Boolean(body.value) });
+      hub.emit("quit");
+      setTimeout(() => { forgetService(); process.exit(0); }, 1000);
+      return say(lines.join(" • "));
+    }
     default: throw new Error("ไม่รู้จักคำสั่ง");
   }
 }

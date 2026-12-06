@@ -10,8 +10,9 @@
  *   homeday-ai-worker status           engines found, sign-in, each app's answer, auto-start
  *   homeday-ai-worker tray             run with the icon by the clock (Windows) and the status page
  *   homeday-ai-worker run              run in this window (Ctrl+C stops), with the status page
- *   homeday-ai-worker install          start at every sign-in (and now), with a Start menu entry
- *   homeday-ai-worker uninstall        stop doing that
+ *   homeday-ai-worker install          start at every sign-in (and now), with a Start menu / Applications entry
+ *   homeday-ai-worker uninstall        remove it from this computer: the running worker, starting at sign-in, the
+ *                                      command, its data and connections (--keep-data keeps them)
  *   homeday-ai-worker logs [lines]     the end of the log
  *   homeday-ai-worker update [--check] update to the latest release now (the running worker does it by itself)
  */
@@ -25,7 +26,8 @@ import { parseKey } from "../src/key.mjs";
 import { host, log, setQuiet } from "../src/log.mjs";
 import { BIN, CONFIG, LOG, PROTOCOL, ROOT, VERSION } from "../src/paths.mjs";
 import { linkViaBrowser, openBrowser } from "../src/link.mjs";
-import { install, installed, registered, uninstall } from "../src/service.mjs";
+import { install, installed, registered } from "../src/service.mjs";
+import { uninstallAll } from "../src/uninstall.mjs";
 import { startTray } from "../src/tray.mjs";
 import { UI_FILE, startAutoConnect, startUi, uiAddress } from "../src/ui.mjs";
 import { install as installRelease, isDev, latestRelease, newer } from "../src/update.mjs";
@@ -69,7 +71,8 @@ async function serve({ tray }) {
   });
   if (address) startAutoConnect();
   if (address && !tray) say(`หน้าสถานะ: ${address}`);
-  if (wantsOpen || first || (tray && !shown)) open();
+  // no icon on macOS / Linux: the page opens on the first run and when asked (homeday-ai-worker open, the menu entry)
+  if (wantsOpen || first || (tray && !shown && process.platform === "win32")) open();
   await working;
 }
 
@@ -174,7 +177,7 @@ async function main() {
     return;
   }
   if (command === "install") return say(await install(), `บันทึกการทำงาน: ${LOG}`);
-  if (command === "uninstall") return say(await uninstall());
+  if (command === "uninstall") return say(...(await uninstallAll({ keepData: args.includes("--keep-data") })));
   if (command === "logs") {
     if (!existsSync(LOG)) return say("ยังไม่มีบันทึก");
     const lines = readFileSync(LOG, "utf8").trimEnd().split(/\r?\n/);

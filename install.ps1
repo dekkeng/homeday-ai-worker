@@ -57,3 +57,4 @@ Start-Sleep -Seconds 4
 node "$Root\bin\homeday-ai-worker.mjs" open | Out-Null
 Say ''
 Say '=== เสร็จแล้ว === เปิดหน้าสถานะได้ทุกเมื่อ: คลิกไอคอน H หรือเมนู Start > Homeday AI Worker'
+Say 'ถอนการติดตั้ง: ดับเบิลคลิก uninstall.cmd ในโฟลเดอร์นี้ หรือปุ่มถอนการติดตั้งในหน้าสถานะ'

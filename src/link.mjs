@@ -41,7 +41,11 @@ export function openBrowser(url) {
   // tests and headless setups: print the address instead of opening a browser
   if (process.env.HOMEDAY_AI_WORKER_NO_BROWSER === "1") { log(`เปิดหน้านี้ในเบราว์เซอร์: ${url}`); return; }
   const [cmd, args] = process.platform === "win32" ? ["rundll32.exe", ["url.dll,FileProtocolHandler", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
-  spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  // a computer with no browser (a Linux server): the address is in the log to open elsewhere
+  const child = spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true });
+  child.on("error", () => log(`เปิดเบราว์เซอร์ไม่ได้ เปิดหน้านี้เอง: ${url}`));
+  child.on("exit", (code) => { if (code) log(`เปิดเบราว์เซอร์ไม่ได้ เปิดหน้านี้เอง: ${url}`); });
+  child.unref();
 }
 
 const b64 = (buf) => buf.toString("base64url");

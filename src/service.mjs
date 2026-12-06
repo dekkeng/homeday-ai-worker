@@ -1,16 +1,31 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { BIN, HOME, ROOT, ensureHome } from "./paths.mjs";
 import { holder } from "./instance.mjs";
 
 /*
- * Start the worker by itself at every sign-in: a Task Scheduler task on Windows (with its icon by the clock, and a
- * Start menu entry to open it again after "Quit"), a LaunchAgent on macOS, a systemd user service on Linux.
+ * Start the worker by itself at every sign-in, and an entry to open its status page again after "ปิด worker":
+ *   Windows  a Task Scheduler task (with the icon by the clock) and a Start menu shortcut
+ *   macOS    a LaunchAgent and "Homeday AI Worker" in ~/Applications (Spotlight, Launchpad)
+ *   Linux    a systemd user service (or, without systemd, an XDG autostart entry) and an applications-menu entry
+ * The worker is restarted only when it crashes: "ปิด worker" (exit 0) stays closed. Processes it starts detached
+ * (the one that starts the new version after an update) live on when it ends.
  */
 const TASK = "Homeday AI Worker";
 const AGENT = "th.co.homeday.ai-worker";
+const UNIT = "homeday-ai-worker.service";
+
+const home = () => homedir();
+const startMenu = () => join(process.env.APPDATA || join(home(), "AppData", "Roaming"), "Microsoft", "Windows", "Start Menu", "Programs", `${TASK}.lnk`);
+const plistPath = () => join(home(), "Library", "LaunchAgents", `${AGENT}.plist`);
+const macApp = () => join(home(), "Applications", `${TASK}.app`);
+const unitPath = () => join(process.env.XDG_CONFIG_HOME || join(home(), ".config"), "systemd", "user", UNIT);
+const autostartPath = () => join(process.env.XDG_CONFIG_HOME || join(home(), ".config"), "autostart", "homeday-ai-worker.desktop");
+const menuEntry = () => join(process.env.XDG_DATA_HOME || join(home(), ".local", "share"), "applications", "homeday-ai-worker.desktop");
+/** Everything this file may have put on the computer (uninstall removes them all). */
+export const serviceFiles = () => [startMenu(), plistPath(), macApp(), unitPath(), autostartPath(), menuEntry()];
 
 function powershell(script) {
   const r = spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], { encoding: "utf8" });
@@ -19,7 +34,7 @@ function powershell(script) {
 }
 
 /** Ends the worker running now: the pid it gives itself (a lock file's pid may belong to another program by now). */
-async function stopRunning() {
+export async function stopRunning() {
   const pid = (await holder())?.pid;
   if (!pid || pid === process.pid) return;
   try { process.kill(pid); } catch { return; /* gone, or another user's */ }
@@ -27,8 +42,38 @@ async function stopRunning() {
 }
 
 const passEnv = ["HOMEDAY_AI_WORKER_CONCURRENCY", "CLAUDE_BIN", "CODEX_BIN", "HOMEDAY_AI_WORKER_HOME"].filter((k) => process.env[k]);
+const xml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+/** A value in a .desktop Exec line: double-quoted, with \ " $ ` escaped. */
+const q = (s) => `"${String(s).replace(/[\\"$`]/g, (c) => `\\${c}`)}"`;
+/** A value in a systemd unit: double-quoted, \ and " escaped, and its own $ and % doubled. */
+const sq = (s) => `"${String(s).replace(/[\\"]/g, (c) => `\\${c}`).replace(/\$/g, "$$$$").replace(/%/g, "%%")}"`;
+const has = (cmd, args) => spawnSync(cmd, args, { stdio: "ignore" }).status === 0;
+const systemdUser = () => process.platform === "linux" && has("systemctl", ["--user", "show-environment"]);
+const uid = () => (typeof process.getuid === "function" ? process.getuid() : 0);
+/** The worker with its status page, started on its own (Linux without systemd). */
+const startDetached = () => spawn(process.execPath, [BIN, "tray"], { cwd: ROOT, detached: true, stdio: "ignore" }).unref();
 
-const startMenu = () => join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "Microsoft", "Windows", "Start Menu", "Programs", `${TASK}.lnk`);
+/** "Homeday AI Worker" that opens the status page: in ~/Applications on macOS, the applications menu on Linux. */
+function writeOpener() {
+  if (process.platform === "darwin") {
+    const contents = join(macApp(), "Contents");
+    mkdirSync(join(contents, "MacOS"), { recursive: true });
+    writeFileSync(join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>${TASK}</string><key>CFBundleIdentifier</key><string>${AGENT}.open</string>
+<key>CFBundleExecutable</key><string>open-status</string><key>CFBundlePackageType</key><string>APPL</string>
+<key>LSUIElement</key><true/>
+</dict></plist>
+`);
+    const launcher = join(contents, "MacOS", "open-status");
+    writeFileSync(launcher, `#!/bin/sh\nexec ${q(process.execPath)} ${q(BIN)} open\n`);
+    chmodSync(launcher, 0o755);
+  } else if (process.platform === "linux") {
+    mkdirSync(join(menuEntry(), ".."), { recursive: true });
+    writeFileSync(menuEntry(), `[Desktop Entry]\nType=Application\nName=${TASK}\nComment=Status and settings\nExec=${q(process.execPath)} ${q(BIN)} open\nTerminal=false\nCategories=Utility;\n`);
+  }
+}
 
 /** start: false only registers it (the status page's switch, run from the worker that is already running). */
 export async function install({ start = true } = {}) {
@@ -65,74 +110,108 @@ export async function install({ start = true } = {}) {
     powershell(`Start-ScheduledTask -TaskName '${TASK}'`);
     return `ติดตั้งแล้ว: "${TASK}" เปิดเองทุกครั้งที่ล็อกอิน Windows และเริ่มทำงานแล้ว (ไอคอน H ที่มุมขวาล่าง • เมนู Start › ${TASK})`;
   }
+  writeOpener();
   if (process.platform === "darwin") {
-    const dir = join(homedir(), "Library", "LaunchAgents");
-    mkdirSync(dir, { recursive: true });
-    const plist = join(dir, `${AGENT}.plist`);
-    const envXml = passEnv.map((k) => `<key>${k}</key><string>${process.env[k]}</string>`).join("");
-    writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?>
+    mkdirSync(join(plistPath(), ".."), { recursive: true });
+    const envXml = passEnv.map((k) => `<key>${k}</key><string>${xml(process.env[k])}</string>`).join("");
+    writeFileSync(plistPath(), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>${AGENT}</string>
-<key>ProgramArguments</key><array><string>${process.execPath}</string><string>${BIN}</string><string>tray</string></array>
-<key>EnvironmentVariables</key><dict><key>PATH</key><string>${process.env.PATH}</string>${envXml}</dict>
-<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
-<key>StandardOutPath</key><string>${join(HOME, "launchd.out")}</string><key>StandardErrorPath</key><string>${join(HOME, "launchd.err")}</string>
+<key>ProgramArguments</key><array><string>${xml(process.execPath)}</string><string>${xml(BIN)}</string><string>tray</string></array>
+<key>WorkingDirectory</key><string>${xml(ROOT)}</string>
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(process.env.PATH)}</string>${envXml}</dict>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+<key>ThrottleInterval</key><integer>30</integer>
+<key>AbandonProcessGroup</key><true/>
+<key>StandardOutPath</key><string>${xml(join(HOME, "launchd.out"))}</string><key>StandardErrorPath</key><string>${xml(join(HOME, "launchd.err"))}</string>
 </dict></plist>
 `);
-    spawnSync("launchctl", ["unload", plist]);
+    if (!start) return `ตั้งแล้ว: เปิดเองทุกครั้งที่ล็อกอิน macOS • เปิดหน้าสถานะได้จาก ~/Applications › ${TASK}`;
+    spawnSync("launchctl", ["bootout", `gui/${uid()}/${AGENT}`], { stdio: "ignore" });
     await stopRunning();
-    spawnSync("launchctl", ["load", "-w", plist]);
-    return `ติดตั้งแล้ว: LaunchAgent ${AGENT} เปิดเองทุกครั้งที่ล็อกอิน macOS`;
+    if (!has("launchctl", ["bootstrap", `gui/${uid()}`, plistPath()])) spawnSync("launchctl", ["load", "-w", plistPath()], { stdio: "ignore" });
+    return `ติดตั้งแล้ว: เปิดเองทุกครั้งที่ล็อกอิน macOS และเริ่มทำงานแล้ว • เปิดหน้าสถานะ: Spotlight › ${TASK} หรือ homeday-ai-worker open`;
   }
-  const dir = join(homedir(), ".config", "systemd", "user");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "homeday-ai-worker.service"), `[Unit]
+  if (systemdUser()) {
+    mkdirSync(join(unitPath(), ".."), { recursive: true });
+    writeFileSync(unitPath(), `[Unit]
 Description=Homeday AI Worker
 
 [Service]
-ExecStart=${process.execPath} ${BIN} tray
-Restart=always
+ExecStart=${sq(process.execPath)} ${sq(BIN)} tray
+WorkingDirectory=${ROOT}
+Restart=on-failure
 RestartSec=30
-Environment=PATH=${process.env.PATH}
-${passEnv.map((k) => `Environment=${k}=${process.env[k]}`).join("\n")}
+KillMode=process
+Environment=${sq(`PATH=${process.env.PATH}`)}
+${passEnv.map((k) => `Environment=${sq(`${k}=${process.env[k]}`)}`).join("\n")}
 
 [Install]
 WantedBy=default.target
 `);
-  spawnSync("systemctl", ["--user", "daemon-reload"]);
+    spawnSync("systemctl", ["--user", "daemon-reload"], { stdio: "ignore" });
+    if (!start) { spawnSync("systemctl", ["--user", "enable", UNIT], { stdio: "ignore" }); return "ตั้งแล้ว: เปิดเองทุกครั้งที่ล็อกอิน (systemd user service)"; }
+    await stopRunning();
+    spawnSync("systemctl", ["--user", "enable", UNIT], { stdio: "ignore" });
+    spawnSync("systemctl", ["--user", "restart", UNIT], { stdio: "ignore" });
+    return "ติดตั้งแล้ว: systemd user service homeday-ai-worker เริ่มทำงานแล้ว (ให้รันตอนยังไม่ล็อกอินด้วย: loginctl enable-linger) • หน้าสถานะ: homeday-ai-worker open";
+  }
+  // no systemd (some containers, WSL, older desktops): the desktop session starts it at sign-in
+  mkdirSync(join(autostartPath(), ".."), { recursive: true });
+  const envs = passEnv.map((k) => `${k}=${String(process.env[k]).replace(/\s/g, "")}`).join(" ");
+  writeFileSync(autostartPath(), `[Desktop Entry]\nType=Application\nName=${TASK}\nExec=${envs ? `env ${envs} ` : ""}${q(process.execPath)} ${q(BIN)} tray\nTerminal=false\nX-GNOME-Autostart-enabled=true\n`);
+  if (!start) return "ตั้งแล้ว: เปิดเองเมื่อล็อกอินหน้าจอ (XDG autostart)";
   await stopRunning();
-  spawnSync("systemctl", ["--user", "enable", "--now", "homeday-ai-worker.service"]);
-  return "ติดตั้งแล้ว: systemd user service homeday-ai-worker (ถ้าต้องการให้รันตอนยังไม่ล็อกอิน: loginctl enable-linger)";
+  startDetached();
+  return "ติดตั้งแล้ว: เปิดเองเมื่อล็อกอินหน้าจอ (ไม่มี systemd: ใช้ XDG autostart) และเริ่มทำงานแล้ว • หน้าสถานะ: homeday-ai-worker open";
 }
 
+/**
+ * Stops starting it at sign-in. stop: also end the running worker. A worker removing itself (the status page)
+ * passes stop: false and exits on its own: ending its own service would end it before it is done.
+ */
 export async function uninstall({ stop = true } = {}) {
   if (process.platform === "win32") {
     powershell(`${stop ? `Stop-ScheduledTask -TaskName '${TASK}' -ErrorAction SilentlyContinue; ` : ""}Unregister-ScheduledTask -TaskName '${TASK}' -Confirm:$false -ErrorAction SilentlyContinue`);
     rmSync(startMenu(), { force: true });
   } else if (process.platform === "darwin") {
-    const plist = join(homedir(), "Library", "LaunchAgents", `${AGENT}.plist`);
-    spawnSync("launchctl", ["unload", plist]);
-    rmSync(plist, { force: true });
+    if (stop) spawnSync("launchctl", ["bootout", `gui/${uid()}/${AGENT}`], { stdio: "ignore" });
+    rmSync(plistPath(), { force: true });
   } else {
-    spawnSync("systemctl", ["--user", "disable", "--now", "homeday-ai-worker.service"]);
-    rmSync(join(homedir(), ".config", "systemd", "user", "homeday-ai-worker.service"), { force: true });
+    if (existsSync(unitPath())) {
+      spawnSync("systemctl", ["--user", "disable", ...(stop ? ["--now"] : []), UNIT], { stdio: "ignore" });
+      rmSync(unitPath(), { force: true });
+      spawnSync("systemctl", ["--user", "daemon-reload"], { stdio: "ignore" });
+    }
+    rmSync(autostartPath(), { force: true });
   }
   if (stop) await stopRunning();
   return "เอาออกแล้ว: worker จะไม่เปิดเองอีก (การเชื่อมต่อยังเก็บไว้ ติดตั้งใหม่เมื่อไรก็ใช้ต่อได้)";
 }
 
-/** Whether it is set to start at sign-in, on every platform (after an update: start again the same way). */
-export function registered() {
-  if (process.platform === "win32") return installed();
-  if (process.platform === "darwin") return existsSync(join(homedir(), "Library", "LaunchAgents", `${AGENT}.plist`));
-  return existsSync(join(homedir(), ".config", "systemd", "user", "homeday-ai-worker.service"));
+/** The service manager's own copy of a worker that is ending itself for good (uninstall from the status page). */
+export function forgetService() {
+  if (process.platform === "darwin") spawn("launchctl", ["bootout", `gui/${uid()}/${AGENT}`], { detached: true, stdio: "ignore" }).unref();
+  else if (process.platform === "linux" && systemdUser()) spawn("systemctl", ["--user", "stop", UNIT], { detached: true, stdio: "ignore" }).unref();
 }
 
+/** Removes the status-page entries (Start menu on Windows is removed with the task). */
+export function removeOpener() {
+  rmSync(macApp(), { recursive: true, force: true });
+  rmSync(menuEntry(), { force: true });
+}
+
+/** Whether it is set to start at sign-in. */
 export function installed() {
   if (process.platform === "win32") {
     const r = spawnSync("powershell.exe", ["-NoProfile", "-Command", `if (Get-ScheduledTask -TaskName '${TASK}' -ErrorAction SilentlyContinue) { 'yes' }`], { encoding: "utf8" });
     return (r.stdout || "").includes("yes");
   }
-  return null;
+  if (process.platform === "darwin") return existsSync(plistPath());
+  return existsSync(unitPath()) || existsSync(autostartPath());
 }
+
+/** After an update: start again the same way it was started. */
+export const registered = installed;

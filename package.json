@@ -1,6 +1,6 @@
 {
   "name": "homeday-ai-worker",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Runs the AI requests of Homeday's apps (Content OS, Homeday CRM, …) on your own computer with your own Claude plan. Polls each connected app over HTTPS with its secret key; no port is opened.",
   "type": "module",
   "private": true,

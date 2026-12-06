@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { WORK } from "../paths.mjs";
 import { urlsIn, verifyUrls } from "../sources.mjs";
@@ -19,6 +20,7 @@ export function find() {
     [
       process.env.CODEX_BIN,
       process.env.APPDATA && join(process.env.APPDATA, "npm", "node_modules", "@openai", "codex", "bin", "codex.js"),
+      join(homedir(), ".local", "bin", "codex"),
       "/usr/local/bin/codex",
       "/opt/homebrew/bin/codex",
     ],

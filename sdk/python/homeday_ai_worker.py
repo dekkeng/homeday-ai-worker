@@ -40,6 +40,11 @@ def _now() -> float:
 DEFAULT_CAN = {"claude": ["web", "input"], "codex": ["web", "input", "image"], "gemini": ["web", "input"], "copilot": ["web", "input"], "ollama": ["input"]}
 
 
+def _same_id(a, b) -> bool:
+    """The same computer: a store may keep ids as numbers or as strings (uuids)."""
+    return a is not None and b is not None and str(a) == str(b)
+
+
 def _needs(job):
     want = [t for t in (job.get("tools") or []) if t in ("web", "image", "video")]
     if job.get("input"):
@@ -285,7 +290,7 @@ class AiWorker:
         stop = []
         for jid in body.get("running") or []:
             job = self.store.job(jid)
-            if job and job["status"] == "running" and job.get("claimed_by") == conn["id"]:
+            if job and job["status"] == "running" and _same_id(job.get("claimed_by"), conn["id"]):
                 self.store.update_job(jid, {"beat_at": t}, "running")
             else:
                 stop.append(jid)
@@ -305,7 +310,7 @@ class AiWorker:
         for job in self.store.queued_jobs(conn["user"], 50) if free > 0 else []:
             if len(jobs) >= free:
                 break
-            if job.get("connection") and int(job["connection"]) != conn["id"]:
+            if job.get("connection") not in (None, "") and not _same_id(job["connection"], conn["id"]):
                 continue
             want = _needs(job)
             engine = next((e for e in ([job["engine"]] if job.get("engine") else engines) if e in engines and want <= can(e)), None)
@@ -324,7 +329,7 @@ class AiWorker:
 
     def _mine(self, conn, jid):
         job = self.store.job(jid) if jid is not None else None
-        return job if job and job["status"] == "running" and job.get("claimed_by") == conn["id"] else None
+        return job if job and job["status"] == "running" and _same_id(job.get("claimed_by"), conn["id"]) else None
 
     def _input(self, conn, body):
         job = self._mine(conn, body.get("id"))

@@ -140,3 +140,37 @@ test("prune removes old jobs", async () => {
   await ai.prune({ days: 14 });
   assert.equal(await store.job(id), null);
 });
+
+/** A store whose computers have uuids (an app with its own tables), not numbers. */
+class UuidStore extends MemoryStore {
+  constructor() { super(); this.u = new Map(); }
+  async addConnection(conn) { const id = `0000000${this.u.size + 1}-4a5b-4c6d-8e9f-0123456789ab`; this.u.set(id, { ...conn, id }); return id; }
+  async connectionByToken(hash) { for (const c of this.u.values()) if (c.tokenHash === hash) return { ...c }; return null; }
+  async connection(id) { const c = this.u.get(String(id)); return c ? { ...c } : null; }
+  async updateConnection(id, patch) { const c = this.u.get(String(id)); if (c) Object.assign(c, patch); }
+  async connections(user) { return [...this.u.values()].filter((c) => c.user === String(user)).map((c) => ({ ...c })); }
+  async runningJobs(connectionId) { return [...this.j.values()].filter((j) => j.status === "running" && j.claimedBy === connectionId).map((j) => structuredClone(j)); }
+}
+
+test("computers with uuids: a job for one computer goes to it alone, and it keeps and finishes it", async () => {
+  const store = new UuidStore();
+  const ai = new AiWorker({ name: "App", linkUrl: "http://localhost/link", store, hashToken: hex });
+  const ids = [];
+  for (const name of ["A", "B"]) ids.push(await store.addConnection({ user: "7", name, tokenHash: hex(`hdw_${name}`), status: "active", info: {}, seenAt: 0, limitedUntil: 0 }));
+  const as = (name) => (body) => ai.handle({ body, authorization: `Bearer hdw_${name}` });
+  const [a, b] = [as("A"), as("B")];
+  const poll = async (call, running = []) => (await call({ action: "poll", free: 2, running, info: INFO })).body;
+  await poll(a);
+  await poll(b);
+  assert.equal((await ai.ready(7, { computer: ids[1] })).id, ids[1]);
+  const job = await ai.submit({ user: 7, prompt: "p", computer: ids[1] });
+  assert.deepEqual((await poll(a)).jobs, []);
+  const [taken] = (await poll(b)).jobs;
+  assert.equal(taken.id, job);
+  assert.deepEqual((await poll(b, [job])).stop, []); // still its own
+  assert.deepEqual((await poll(a, [job])).stop, [job]); // not A's
+  assert.equal((await b({ action: "progress", id: job, output: "so far" })).body.keep, true);
+  assert.equal((await a({ action: "progress", id: job, output: "not mine" })).body.keep, false);
+  await b({ action: "finish", id: job, output: "done" });
+  assert.equal((await ai.job(job)).status, "done");
+});

@@ -64,6 +64,14 @@ async function takeLock() {
   process.on("exit", () => { try { if (readFileSync(LOCK, "utf8") === String(process.pid)) rmSync(LOCK); } catch { /* ignore */ } });
 }
 
+/** An engine's models as one comma list for `info.models`: what it reports, then what it offers, at most 30 and 1900 characters. */
+export function modelList(engine) {
+  const names = [...new Set([...(engine.status?.models || []), ...(engine.choices || [])])].filter((m) => typeof m === "string" && m && !m.includes(",")).slice(0, 30);
+  const out = [];
+  for (const name of names) if ([...out, name].join(",").length <= 1900) out.push(name);
+  return out.join(",");
+}
+
 /** What the worker tells each app about itself at every poll (PROTOCOL.md "info"). */
 function infoOf(engines, concurrency) {
   const ready = Object.values(engines).filter((e) => e.ready);
@@ -77,7 +85,8 @@ function infoOf(engines, concurrency) {
     can: Object.fromEntries(ready.map((e) => [e.id, e.can.join(",")])),
     // the AI each kind of job runs on when its app names none: an app that sees this leaves the choice to the worker
     defaults: Object.fromEntries(Object.entries(defaultsOf(readConfig())).filter(([, d]) => d.engine).map(([kind, d]) => [kind, d.engine])),
-    models: Object.fromEntries(ready.filter((e) => e.status.models).map((e) => [e.id, e.status.models.slice(0, 30).join(",")])),
+    // the models each AI offers here (Claude Code's aliases, Codex's account list, Gemini, Copilot, Ollama's pulled models): the app can offer them
+    models: Object.fromEntries(ready.map((e) => [e.id, modelList(e)]).filter(([, list]) => list)),
     concurrency,
     os: process.platform,
   };

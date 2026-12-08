@@ -1,6 +1,6 @@
 {
   "name": "homeday-ai-worker-server",
-  "version": "1.0.0",
+  "version": "1.2.4",
   "description": "Server side of Homeday AI Worker: let your web app run AI work on your users' own computers (Claude Code, Codex, Gemini CLI, Copilot CLI, Ollama).",
   "type": "module",
   "main": "index.mjs",

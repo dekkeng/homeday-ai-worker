@@ -56,7 +56,7 @@ One URL per app, by convention `https://<app>/api/ai-worker`. Apart from the `GE
 { "action": "poll", "free": 2, "running": [41, 42],
   "info": { "name": "OFFICE-PC", "worker": "1.0.0", "protocol": 1, "engines": "claude,codex",
             "claude": "2.1.337", "codex": "0.99.0", "plan": "claude:max codex:ChatGPT",
-            "can": { "claude": "web,input", "codex": "web,input,image" }, "models": { "ollama": "gemma3:latest,qwen2.5:3b" },
+            "can": { "claude": "web,input", "codex": "web,input,image" }, "models": { "claude": "sonnet,opus,haiku", "ollama": "gemma3:latest,qwen2.5:3b" },
             "defaults": { "text": "claude", "image": "codex" },
             "poll": 10, "concurrency": 2, "os": "win32" } }
 ```
@@ -69,7 +69,9 @@ last seen (plus your margin), and expect a job queued now to start by then.
 The app marks the computer as seen, keeps `running` jobs alive (heartbeat), and hands at most `free` queued jobs of
 the computer's owner whose `engine` is in `info.engines` and can do what the job asks (`info.can`: `web` = web
 search, `input` = pictures/PDFs in, `image` = pictures out, `video` = videos out).
-`info.<engine>` is that engine's version; `info.models` lists local models where there is a choice (Ollama).
+`info.<engine>` is that engine's version; `info.models` lists, per engine, the models it offers on that computer (Claude
+Code's aliases, Codex's account list, `gemini models list`, Copilot CLI's list, Ollama's pulled models; at most 30), for an
+app that lets people pick one. Computer ids are the app's own (numbers or strings such as uuids).
 
 A job that names no engine (and no model): when `info.defaults` is there (worker 1.2.2+, even `{}`), the app hands it
 with `engine: ""` if any of the computer's engines can do it, and the worker runs it on the AI and model its owner set

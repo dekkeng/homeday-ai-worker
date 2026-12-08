@@ -22,6 +22,8 @@ const toolsOf = (job) => [...new Set([...(Array.isArray(job.tools) ? job.tools :
 const needs = (job) => [...new Set([...toolsOf(job).filter((t) => t === "web" || t === "image" || t === "video"), ...(job.input ? ["input"] : [])])];
 /** A job's kind from what it asks for: "video", "image" or "text". */
 const kindOf = (job) => { const tools = toolsOf(job); return tools.includes("video") ? "video" : tools.includes("image") ? "image" : "text"; };
+/** The same computer: a store may keep ids as numbers or as strings (uuids). */
+const sameId = (a, b) => a != null && b != null && String(a) === String(b);
 const csv = (value) => String(value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
 const sleep = (ms, signal) => new Promise((resolve) => {
   const timer = setTimeout(resolve, ms);
@@ -229,7 +231,7 @@ export class AiWorker {
     const stop = [];
     for (const id of Array.isArray(running) ? running : []) {
       const job = await this.store.job(id);
-      if (job && job.status === "running" && job.claimedBy === conn.id) await this.store.updateJob(id, { beatAt: t }, "running");
+      if (job && job.status === "running" && sameId(job.claimedBy, conn.id)) await this.store.updateJob(id, { beatAt: t }, "running");
       else stop.push(id);
     }
     for (const job of await this.store.runningJobs(conn.id)) {
@@ -241,7 +243,7 @@ export class AiWorker {
     const take = Math.max(0, Math.min(8, Math.floor(Number(free)) || 0));
     for (const job of take > 0 ? await this.store.queuedJobs(conn.user, 50) : []) {
       if (jobs.length >= take) break;
-      if (job.connection && Number(job.connection) !== Number(conn.id)) continue;
+      if (job.connection != null && job.connection !== "" && !sameId(job.connection, conn.id)) continue;
       const engine = pickEngine(engines, job);
       if (!engine) continue;
       // A job that names no AI nor model, on a worker that has defaults (info.defaults): the worker picks the AI, its
@@ -256,7 +258,7 @@ export class AiWorker {
     return { status: "active", limitedUntil: null, jobs, stop };
   }
 
-  async #mine(conn, id) { const job = await this.store.job(id); return job && job.status === "running" && job.claimedBy === conn.id ? job : null; }
+  async #mine(conn, id) { const job = await this.store.job(id); return job && job.status === "running" && sameId(job.claimedBy, conn.id) ? job : null; }
 
   async #input(conn, { id }) { const job = await this.#mine(conn, id); return { content: job?.input || [] }; }
 
@@ -378,7 +380,7 @@ export class AiWorker {
    * job.computer = that one only), most recently seen first, or null: then a job would wait for nothing.
    */
   async ready(user, job = {}) {
-    const list = (await this.computers(user)).filter((c) => c.online && !c.limited && (job.computer == null || Number(c.id) === Number(job.computer)));
+    const list = (await this.computers(user)).filter((c) => c.online && !c.limited && (job.computer == null || sameId(c.id, job.computer)));
     list.sort((a, b) => (b.seenAt || 0) - (a.seenAt || 0));
     for (const c of list) {
       const engine = pickEngine(workerEngines(c.info || {}), job, c.info?.defaults);

@@ -78,3 +78,14 @@ test("the SDK counts a computer that asks hourly as online for that hour, and sa
   assert.equal(quiet.online, false);
   assert.equal((await ai.ready("u"))?.name, "slow");
 });
+
+test("info.models: each AI's models as one list, what it reports first, no commas, short enough", async () => {
+  const { modelList } = await import("../src/worker.mjs");
+  assert.equal(modelList({ status: { models: ["gemma3:latest"] }, choices: ["gemma3:latest", "qwen2.5:3b"] }), "gemma3:latest,qwen2.5:3b");
+  assert.equal(modelList({ status: {}, choices: ["sonnet", "opus", "haiku"] }), "sonnet,opus,haiku");
+  assert.equal(modelList({ status: null, choices: [] }), "");
+  assert.equal(modelList({ status: {}, choices: ["a,b", "c"] }), "c");
+  const long = Array.from({ length: 30 }, (_, i) => `model-${i}-${"x".repeat(80)}`);
+  const list = modelList({ status: {}, choices: long });
+  assert.ok(list.length <= 1900 && list.split(",").length < 30);
+});

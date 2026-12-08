@@ -50,7 +50,7 @@ person's computer to everyone.
 One URL per app, by convention `https://<app>/api/ai-worker`. Apart from the `GET` above, every call is `POST` with a JSON body
 `{"action": "...", ...}` and gets JSON back. Errors: `{"error": "message"}` with a 4xx/5xx status.
 
-### `poll`: check in and take work (every ~3 seconds)
+### `poll`: check in and take work (every 10 seconds unless the computer's owner set another interval for the app)
 
 ```json
 { "action": "poll", "free": 2, "running": [41, 42],
@@ -58,8 +58,13 @@ One URL per app, by convention `https://<app>/api/ai-worker`. Apart from the `GE
             "claude": "2.1.337", "codex": "0.99.0", "plan": "claude:max codex:ChatGPT",
             "can": { "claude": "web,input", "codex": "web,input,image" }, "models": { "ollama": "gemma3:latest,qwen2.5:3b" },
             "defaults": { "text": "claude", "image": "codex" },
-            "concurrency": 2, "os": "win32" } }
+            "poll": 10, "concurrency": 2, "os": "win32" } }
 ```
+
+`info.poll` is how often (seconds, 5 to 86400) the worker asks this app for work while it runs none of its jobs: the
+computer's owner sets it per app (10 by default). While a job of the app runs it asks at least every 10 seconds
+(heartbeat, `stop`), and once more right after its last job ends. Count the computer online for that long after it was
+last seen (plus your margin), and expect a job queued now to start by then.
 
 The app marks the computer as seen, keeps `running` jobs alive (heartbeat), and hands at most `free` queued jobs of
 the computer's owner whose `engine` is in `info.engines` and can do what the job asks (`info.can`: `web` = web

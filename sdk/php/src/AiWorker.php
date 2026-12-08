@@ -343,14 +343,20 @@ class AiWorker
         return 'hdw1.' . self::b64url(json_encode(['u' => $endpoint, 't' => $token, 'n' => $this->name], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     }
 
-    /** The user's computers: id, name, online (seen in the last 30 s), engines, info, status, seen_at. */
+    /**
+     * The user's computers: id, name, online (seen in the last 30 s plus its own interval), poll_seconds (how often it
+     * asks for work, 0 = not said), next_poll_at (when it should ask next), engines, info, status, seen_at.
+     */
     public function computers($user): array
     {
         $out = [];
         foreach ($this->q('SELECT * FROM hdw_connections WHERE user_id = ? ORDER BY id', [(string) $user])->fetchAll(\PDO::FETCH_ASSOC) as $row) {
             $c = $this->conn($row);
             unset($c['token_hash']);
-            $c['online'] = ($c['status'] ?? '') === 'active' && microtime(true) - ($c['seen_at'] ?? 0) < 30;
+            $poll = max(0, min(86400, (float) ($c['info']['poll'] ?? 0)));
+            $c['poll_seconds'] = $poll;
+            $c['next_poll_at'] = ($c['seen_at'] ?? 0) + $poll;
+            $c['online'] = ($c['status'] ?? '') === 'active' && microtime(true) - ($c['seen_at'] ?? 0) < 30 + $poll;
             $c['engines'] = array_values(array_filter(explode(',', (string) ($c['info']['engines'] ?? ''))));
             $out[] = $c;
         }

@@ -10,11 +10,12 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 process.env.HOMEDAY_AI_WORKER_HOME = mkdtempSync(join(tmpdir(), "hdw-test-"));
 process.env.CLAUDE_BIN = join(here, "fake-claude.mjs");
 process.env.CODEX_BIN = join(here, "fake-codex.mjs");
-const { addConnection, setSettings } = await import("../src/config.mjs");
+const { addConnection, setSettings, updateConnection } = await import("../src/config.mjs");
 // only the fake CLIs: not whatever else this computer has (Ollama, Gemini, …)
 setSettings({ engines: ["claude", "codex"] });
 const { setQuiet } = await import("../src/log.mjs");
-const { startWorker } = await import("../src/worker.mjs");
+const { hub, startWorker } = await import("../src/worker.mjs");
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 setQuiet(true);
 
 const TOKEN = "hdw_test_token_0123456789abcdef";
@@ -132,4 +133,29 @@ test("a job that names no AI runs on the default set for its kind; a job that na
   assert.match(app.finished.get(15).output, /model=default/);
   assert.equal(got(16), "claude|claude-sonnet-test"); // the AI's own default
   assert.match(app.finished.get(17).error, /ทำวิดีโอไม่ได้/);
+});
+
+test("asks an app for work at its own interval: at start, right after its last job, and when told to now", async () => {
+  const app = await fakeApp([{ id: 21, engine: "claude", system: "s", prompt: "a job of a slow app" }]);
+  addConnection({ url: app.url, token: TOKEN, name: "Slow app" });
+  updateConnection(app.url, { pollSeconds: 3600 });
+  const stop = new AbortController();
+  const worker = startWorker({ stop: stop.signal, lock: false });
+  try {
+    await app.done();
+    await wait(2500);
+    const polls = () => app.calls.filter((c) => c.action === "poll");
+    assert.equal(polls()[0].info.poll, 3600);
+    assert.equal(polls().length, 2, "once at start, once right after its job");
+    await wait(1500);
+    assert.equal(polls().length, 2, "then not before the hour");
+    assert.ok(hub.nextPoll(app.url) > Date.now() + 3500_000);
+    assert.equal(hub.pollNow(app.url), true);
+    await wait(1500);
+    assert.equal(polls().length, 3, "asked now");
+  } finally {
+    stop.abort();
+    await worker;
+    app.close();
+  }
 });

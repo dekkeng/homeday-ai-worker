@@ -4,7 +4,7 @@ import { host } from "./log.mjs";
 
 /*
  * config.json:
- *   { "connections": [{ "url", "token", "name", "enabled", "addedAt" }], "concurrency": 1–4, "paused": false,
+ *   { "connections": [{ "url", "token", "name", "enabled", "addedAt", "pollSeconds" (how often to ask that app for work, 10 when left out) }], "concurrency": 1–4, "paused": false,
  *     "autoUpdate": true, "autoConnect": true (both when left out),
  *     "engines": ["claude", "codex", …] (the AIs this computer may use; every one found when left out),
  *     "defaults": { "text": { "engine": "claude", "model": "opus" }, "image": { … }, "video": { … } } (the AI and model a
@@ -18,12 +18,39 @@ import { host } from "./log.mjs";
 export const DEFAULT_APPS = String(process.env.HOMEDAY_AI_WORKER_APPS || "").split(",").map((item) => item.trim()).filter(Boolean)
   .map((item) => { const [url, name] = item.split("|"); return { url: url.trim(), name: (name || "").trim() }; });
 
+/** How often the worker asks an app for work when it has none of that app's running: 10 s unless set (5 s to a day). */
+export const DEFAULT_POLL_SECONDS = 10;
+export const MIN_POLL_SECONDS = 5;
+export const MAX_POLL_SECONDS = 86_400;
+export const pollSecondsOf = (c) => {
+  const n = Math.round(Number(c?.pollSeconds));
+  return Number.isFinite(n) && n > 0 ? Math.max(MIN_POLL_SECONDS, Math.min(MAX_POLL_SECONDS, n)) : DEFAULT_POLL_SECONDS;
+};
+
+/** "10", "45s", "5m", "1h", "1d" → seconds (5 s to a day), or null when it is not one. */
+export function parseInterval(text) {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(s|sec|วิ|m|min|นาที|h|hr|ชม|ชั่วโมง|d|day|วัน)?\s*$/i.exec(String(text ?? ""));
+  if (!m) return null;
+  const unit = (m[2] || "s").toLowerCase();
+  const seconds = Number(m[1]) * (/^(m|min|นาที)$/.test(unit) ? 60 : /^(h|hr|ชม|ชั่วโมง)$/.test(unit) ? 3600 : /^(d|day|วัน)$/.test(unit) ? 86_400 : 1);
+  return seconds >= MIN_POLL_SECONDS && seconds <= MAX_POLL_SECONDS ? Math.round(seconds) : null;
+}
+
+/** An interval for people: "10 วิ", "5 นาที", "1 ชั่วโมง", "วันละครั้ง". */
+export function intervalText(seconds) {
+  if (seconds >= 86_400 && seconds % 86_400 === 0) return seconds === 86_400 ? "วันละครั้ง" : `${seconds / 86_400} วัน`;
+  if (seconds >= 3600 && seconds % 3600 === 0) return `${seconds / 3600} ชั่วโมง`;
+  if (seconds >= 60 && seconds % 60 === 0) return `${seconds / 60} นาที`;
+  return `${seconds} วิ`;
+}
+
 const clean = (c) => ({
   url: String(c.url),
   token: typeof c.token === "string" ? c.token : "",
   name: String(c.name || host(c.url)).slice(0, 80),
   enabled: c.enabled !== false,
   addedAt: c.addedAt || new Date().toISOString(),
+  ...(c.pollSeconds != null && pollSecondsOf(c) !== DEFAULT_POLL_SECONDS ? { pollSeconds: pollSecondsOf(c) } : {}),
 });
 
 export function readConfig() {

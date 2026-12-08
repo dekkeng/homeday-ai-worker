@@ -407,11 +407,20 @@ class AiWorker:
         return "hdw1." + _b64url(json.dumps({"u": endpoint, "t": token, "n": self.name}).encode())
 
     def computers(self, user):
-        """The user's computers: id, name, online (seen in the last 30 s), engines, info, status, seen_at."""
+        """
+        The user's computers: id, name, online (seen in the last 30 s plus its own interval), poll_seconds (how often it
+        asks for work, 0 = not said), next_poll_at (when it should ask next), engines, info, status, seen_at.
+        """
         out = []
         for c in self.store.connections(user):
             c.pop("token_hash", None)
-            c["online"] = c.get("status") == "active" and _now() - (c.get("seen_at") or 0) < 30
+            try:
+                poll = max(0, min(86400, float((c.get("info") or {}).get("poll") or 0)))
+            except (TypeError, ValueError):
+                poll = 0
+            c["poll_seconds"] = poll
+            c["next_poll_at"] = (c.get("seen_at") or 0) + poll
+            c["online"] = c.get("status") == "active" and _now() - (c.get("seen_at") or 0) < 30 + poll
             c["engines"] = [e for e in str((c.get("info") or {}).get("engines") or "").split(",") if e]
             out.append(c)
         return out

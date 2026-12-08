@@ -1,6 +1,6 @@
 {
   "name": "homeday-ai-worker",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Lets web apps run AI work on your own computer with your own AI plans (Claude Code, Codex, Gemini CLI, GitHub Copilot CLI) or local models (Ollama). The worker polls each connected app over HTTPS; no port is opened.",
   "type": "module",
   "private": true,

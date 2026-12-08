@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { call } from "./client.mjs";
-import { addConnection, autoConnects, concurrencyOf, defaultsOf, enginesOf, readConfig, removeConnection, setSettings, updateConnection } from "./config.mjs";
+import { addConnection, autoConnects, concurrencyOf, defaultsOf, enginesOf, intervalText, parseInterval, pollSecondsOf, readConfig, removeConnection, setSettings, updateConnection } from "./config.mjs";
 import { busy, checkLatest, installOrUpdate, latestOf, newer } from "./engine-admin.mjs";
 import { command, withoutKeys } from "./engines/common.mjs";
 import { ENGINES } from "./engines/index.mjs";
@@ -98,6 +98,7 @@ export function stateOf() {
         url: c.url, name: c.name, host: host(c.url), connected: Boolean(c.token), enabled: c.enabled, linking: linking.has(c.url),
         status: !c.token ? "new" : config.paused || !c.enabled ? "off" : seen?.status || "waiting", message: seen?.message || "",
         lastOkAt: seen?.lastOkAt || 0, limitedUntil: seen?.limitedUntil || null,
+        pollSeconds: pollSecondsOf(c), nextPollAt: hub.nextPoll(c.url),
         running: [...hub.running.values()].filter((r) => r && r.app === c.name).length,
       };
     }),
@@ -170,6 +171,18 @@ async function act(body) {
     }
     case "autoconnect": setSettings({ autoConnect: Boolean(body.value) }); return say(body.value ? "จะเชื่อมทุกระบบที่ยังไม่ได้เชื่อมเองทุกครั้งที่เปิด worker" : "ปิดการเชื่อมต่ออัตโนมัติแล้ว (กดเชื่อมต่อเองได้)");
     case "connect": if (!app) throw new Error("ไม่พบระบบนี้"); return connect(app.url);
+    case "poll": {
+      if (!app) throw new Error("ไม่พบระบบนี้");
+      const seconds = parseInterval(String(body.value));
+      if (!seconds) throw new Error("ช่วงเวลาต้องอยู่ระหว่าง 5 วินาที ถึง 1 วัน");
+      updateConnection(app.url, { pollSeconds: seconds });
+      return say(`${app.name}: ถามหางานทุก ${intervalText(seconds)}${seconds >= 60 ? " (งานที่ส่งมาจะเริ่มช้าสุดตามนี้)" : ""}`);
+    }
+    case "poll-now": {
+      if (!app) throw new Error("ไม่พบระบบนี้");
+      if (!hub.pollNow(app.url)) throw new Error(`${app.name}: ยังไม่ได้เชื่อม หรือปิดรับงานอยู่`);
+      return say(`กำลังถามหางานจาก ${app.name}…`);
+    }
     case "remove": {
       if (!app) throw new Error("ไม่พบระบบนี้");
       removeConnection(app.url);

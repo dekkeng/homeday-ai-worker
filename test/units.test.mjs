@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { makeKey, parseKey } from "../src/key.mjs";
 import { resetTime } from "../src/limits.mjs";
 import { urlsIn, verifyUrls } from "../src/sources.mjs";
-import { chooseEngine, cleanModel, isDefaultModel, kindOf } from "../src/config.mjs";
+import { chooseEngine, cleanModel, intervalText, isDefaultModel, kindOf, parseInterval, pollSecondsOf } from "../src/config.mjs";
+import { AiWorker, MemoryStore } from "../sdk/js/index.mjs";
 
 test("a connection key carries the endpoint, token and name, and is checked", () => {
   const key = makeKey({ url: "https://app.example.com/api/ai-worker", token: "hdw_" + "x".repeat(40), name: "Example App" });
@@ -53,4 +54,27 @@ test("picks a job's AI: the one the app names with its model, else the default s
   assert.equal(cleanModel("qwen2.5:3b"), "qwen2.5:3b");
   assert.equal(cleanModel("default"), "");
   assert.throws(() => cleanModel("opus; rm -rf /"));
+});
+
+test("how often to ask an app for work: 10 s unless set, 5 s to a day, read from 10s / 5m / 1h / 1d", () => {
+  assert.equal(pollSecondsOf({}), 10);
+  assert.equal(pollSecondsOf({ pollSeconds: 3600 }), 3600);
+  assert.equal(pollSecondsOf({ pollSeconds: 1 }), 5);
+  assert.equal(pollSecondsOf({ pollSeconds: 999999 }), 86400);
+  assert.deepEqual(["10", "45s", "5m", "0.5h", "1h", "1d", "1วัน", "3", "2d", "x"].map(parseInterval), [10, 45, 300, 1800, 3600, 86400, 86400, null, null, null]);
+  assert.deepEqual([10, 300, 3600, 86400, 90].map(intervalText), ["10 วิ", "5 นาที", "1 ชั่วโมง", "วันละครั้ง", "90 วิ"]);
+});
+
+test("the SDK counts a computer that asks hourly as online for that hour, and says when it asks next", async () => {
+  const store = new MemoryStore();
+  const ai = new AiWorker({ name: "App", linkUrl: "http://localhost/link", store });
+  const seen = Date.now() - 10 * 60_000;
+  await store.addConnection({ user: "u", name: "slow", tokenHash: "a", status: "active", info: { engines: "claude", poll: 3600 }, seenAt: seen });
+  await store.addConnection({ user: "u", name: "quiet", tokenHash: "b", status: "active", info: { engines: "claude", poll: 10 }, seenAt: seen });
+  const [slow, quiet] = await ai.computers("u");
+  assert.equal(slow.online, true);
+  assert.equal(slow.pollSeconds, 3600);
+  assert.equal(slow.nextPollAt, seen + 3600_000);
+  assert.equal(quiet.online, false);
+  assert.equal((await ai.ready("u"))?.name, "slow");
 });

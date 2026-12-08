@@ -36,6 +36,8 @@ export interface Job extends Record<string, unknown> {
 
 export interface Computer {
   id: number; name: string; online: boolean; limited: boolean; limitedUntil?: number; engines: string[];
+  /** How often it asks for work (seconds, 0 = not said) and when it should ask next (ms): a job submitted now starts by then. */
+  pollSeconds: number; nextPollAt: number;
   can: Record<string, string[]>; models: Record<string, string[]>; status: "active" | "revoked"; seenAt: number; info: Record<string, unknown>;
 }
 

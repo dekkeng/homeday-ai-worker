@@ -9,6 +9,7 @@
  *   homeday-ai-worker engines [ids]    the AIs this computer uses: claude,codex,gemini,copilot,ollama (no ids: list)
  *   homeday-ai-worker default [text|image|video] [ai|auto] [model]
  *                                      the AI and model a job of that kind runs on when its app names no AI (no args: list)
+ *   homeday-ai-worker poll <n> <every>  how often to ask that app for work: 10s (default) … 5m, 1h, 1d
  *   homeday-ai-worker list             the apps on this computer
  *   homeday-ai-worker remove <n>       remove one (number from list, name or address)
  *   homeday-ai-worker status           engines found, sign-in, each app's answer, auto-start
@@ -24,7 +25,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { hostname } from "node:os";
 import { call } from "../src/client.mjs";
-import { addConnection, defaultsOf, enginesOf, readConfig, removeConnection, setSettings } from "../src/config.mjs";
+import { addConnection, defaultsOf, enginesOf, intervalText, parseInterval, pollSecondsOf, readConfig, removeConnection, setSettings, updateConnection } from "../src/config.mjs";
 import { detect, ENGINES } from "../src/engines/index.mjs";
 import { parseKey } from "../src/key.mjs";
 import { host, log, setQuiet } from "../src/log.mjs";
@@ -156,7 +157,7 @@ async function main() {
   if (command === "list") {
     const { connections, paused } = readConfig();
     if (!connections.length) return say("ยังไม่มีระบบ: homeday-ai-worker connect <ที่อยู่ระบบ>");
-    return say(...(paused ? ["(หยุดรับงานชั่วคราวอยู่)"] : []), ...connections.map((c, i) => `${i + 1}. ${c.name} • ${c.url} • ${!c.token ? "ยังไม่ได้เชื่อม (connect)" : c.enabled ? "เชื่อมแล้ว" : "ปิดไว้"}`));
+    return say(...(paused ? ["(หยุดรับงานชั่วคราวอยู่)"] : []), ...connections.map((c, i) => `${i + 1}. ${c.name} • ${c.url} • ${!c.token ? "ยังไม่ได้เชื่อม (connect)" : c.enabled ? "เชื่อมแล้ว" : "ปิดไว้"} • ถามหางานทุก ${intervalText(pollSecondsOf(c))}`));
   }
   if (command === "engines") {
     const ids = args.join(",").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
@@ -177,6 +178,18 @@ async function main() {
     if (engine && !ENGINES[engine]) return say(`ไม่รู้จัก: ${id} (มี ${Object.keys(ENGINES).join(", ")} หรือ auto)`);
     try { setSettings({ default: { kind, engine, model } }); } catch (error) { return say(error.message); }
     return show();
+  }
+  if (command === "poll") {
+    const [which = "", every = ""] = args.map((a) => a.trim());
+    const { connections } = readConfig();
+    const n = Number(which);
+    const app = Number.isInteger(n) && n >= 1 ? connections[n - 1] : connections.find((c) => c.name === which || c.url === which || host(c.url) === which);
+    if (!app) return say("ใช้: homeday-ai-worker poll <เลขจาก list | ชื่อ | ที่อยู่> <ทุกกี่วิ เช่น 10s, 5m, 1h, 1d>");
+    if (!every) return say(`${app.name}: ถามหางานทุก ${intervalText(pollSecondsOf(app))}`);
+    const seconds = parseInterval(every);
+    if (!seconds) return say("ช่วงเวลาต้องอยู่ระหว่าง 5 วินาที ถึง 1 วัน เช่น 10s, 30s, 5m, 1h, 1d");
+    updateConnection(app.url, { pollSeconds: seconds });
+    return say(`${app.name}: ถามหางานทุก ${intervalText(seconds)} (worker ที่ทำงานอยู่ใช้ค่าใหม่ทันที)`);
   }
   if (command === "remove") {
     const gone = removeConnection(args.join(" ").trim());

@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { call } from "./client.mjs";
-import { chooseEngine, concurrencyOf, defaultsOf, enginesOf, ensureConfig, needsOf, readConfig, workingConnections } from "./config.mjs";
+import { chooseEngine, concurrencyOf, defaultsOf, enginesOf, ensureConfig, needsOf, pollSecondsOf, readConfig, workingConnections } from "./config.mjs";
 import { ENGINES, detect } from "./engines/index.mjs";
 import { LIMIT_RE, resetTime } from "./limits.mjs";
 import { addJob, housekeep } from "./history.mjs";
@@ -11,7 +11,10 @@ import { LOCK, PROTOCOL, VERSION, ensureHome } from "./paths.mjs";
 import { draining, tick as updateTick, updater } from "./update.mjs";
 import { acquire, runningElsewhere } from "./instance.mjs";
 
-const POLL_MS = 3000;
+/** While a job of an app runs, the worker asks that app at least this often (its heartbeat and "stop" list). */
+const BUSY_POLL_MS = 10_000;
+/** How often to ask an app for work: its pollSeconds (HOMEDAY_AI_WORKER_POLL_MS overrides the default, for tests). */
+const pollMsOf = (c) => (c.pollSeconds == null && Number(process.env.HOMEDAY_AI_WORKER_POLL_MS) > 0 ? Number(process.env.HOMEDAY_AI_WORKER_POLL_MS) : pollSecondsOf(c) * 1000);
 const PROGRESS_MS = 2500;
 const RUN_LIMIT_MS = 20 * 60_000;
 const BLOCK_TYPES = new Set(["text", "image", "document"]);
@@ -28,6 +31,10 @@ export const hub = Object.assign(new EventEmitter(), {
   apps: new Map(),
   running: new Map(),
   redetect: () => {},
+  /** Asks this app for work at the next round, whatever its interval. */
+  pollNow: (_url) => false,
+  /** When the worker asks this app next (ms), 0 if not planned. */
+  nextPoll: (_url) => 0,
 });
 const changed = () => hub.emit("change");
 
@@ -164,6 +171,9 @@ export async function startWorker({ stop, lock = true } = {}) {
   for (const e of Object.values(engines)) if (e.status?.warning) log(`คำเตือน: ${e.status.warning}`);
   const running = hub.running;
   const states = new Map();
+  hub.pollNow = (url) => { const state = states.get(url); if (!state) return false; state.nextAt = 0; return true; };
+  hub.nextPoll = (url) => states.get(url)?.nextAt || 0;
+  const busyWith = (url) => [...running.keys()].some((key) => key.startsWith(`${url}#`));
   let shown = null;
   const quit = () => { log("ปิด worker"); for (const run of running.values()) run?.kill?.("ปิด worker"); hub.emit("quit"); setTimeout(() => process.exit(0), 300); };
   hub.quit = quit;
@@ -206,12 +216,16 @@ export async function startWorker({ stop, lock = true } = {}) {
       const state = states.get(connection.url) || { nextAt: 0, failures: 0, last: "", token: "" };
       if (state.token !== connection.token) Object.assign(state, { nextAt: 0, failures: 0, last: "", token: connection.token });
       states.set(connection.url, state);
+      // a new interval counts from the last time this app was asked
+      const every = pollMsOf(connection);
+      if (state.every !== every) { if (state.every && state.askedAt) state.nextAt = Math.min(state.nextAt, state.askedAt + every); state.every = every; }
       if (Date.now() < state.nextAt) continue;
+      state.askedAt = Date.now();
       const label = connection.name || host(connection.url);
       try {
         const mine = [...running.keys()].filter((key) => key.startsWith(`${connection.url}#`)).map((key) => Number(key.slice(connection.url.length + 1)));
         const free = draining() ? 0 : Math.max(0, concurrency - running.size);
-        const reply = await call(connection, "poll", { free, running: mine, info });
+        const reply = await call(connection, "poll", { free, running: mine, info: { ...info, poll: Math.round(every / 1000) } });
         state.failures = 0;
         const now = reply.limitedUntil && new Date(reply.limitedUntil) > new Date() ? "limited" : reply.status || "active";
         hub.apps.set(connection.url, { status: now, message: "", lastOkAt: Date.now(), limitedUntil: now === "limited" ? reply.limitedUntil : null });
@@ -226,7 +240,8 @@ export async function startWorker({ stop, lock = true } = {}) {
           if (running.has(key)) continue;
           log(`→ ${label} #${job.id} ${job.label || ""} (${job.engine || "อัตโนมัติ"} ${job.model || ""}${job.tools?.length ? ` • ${job.tools.join(",")}` : ""}${job.input ? " • ไฟล์แนบ" : ""})`);
           running.set(key, null);
-          runJob(connection, job, engines, running, key).finally(() => { running.delete(key); changed(); });
+          // when this app's last job is done, ask it again right away (more may be waiting), then at its interval
+          runJob(connection, job, engines, running, key).finally(() => { running.delete(key); if (!busyWith(connection.url)) state.nextAt = Math.min(state.nextAt, Date.now() + 1000); changed(); });
         }
       } catch (error) {
         state.failures += 1;
@@ -237,7 +252,7 @@ export async function startWorker({ stop, lock = true } = {}) {
         if (error.revoked) { state.last = "revoked"; if (state.failures === 1 || state.failures % 100 === 0) log(`${label}: คีย์ถูกยกเลิกแล้ว กดเชื่อมต่อใหม่ในหน้าสถานะ หรือลบออก`); }
         else if (state.failures === 1 || state.failures % 20 === 0) log(`ติดต่อ ${label} ไม่ได้ (${error.message}) จะลองใหม่เรื่อยๆ`);
       }
-      state.nextAt = Date.now() + (state.failures ? Math.min(state.last === "revoked" ? 600_000 : 60_000, POLL_MS * 2 ** Math.min(state.failures, 5)) : POLL_MS);
+      state.nextAt = Date.now() + (state.failures ? Math.min(state.last === "revoked" ? 600_000 : 60_000, 3000 * 2 ** Math.min(state.failures, 5)) : busyWith(connection.url) ? Math.min(every, BUSY_POLL_MS) : every);
     }
     await sleep(stop ? 100 : 1000);
   }

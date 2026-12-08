@@ -356,14 +356,18 @@ export class AiWorker {
   }
 
   /**
-   * The user's computers: { id, name, online (seen within onlineMs), limited (over its plan's limit until
+   * The user's computers: { id, name, online (seen within onlineMs, plus its own interval: a computer set to ask
+   * hourly stays online an hour), pollSeconds (how often it asks for work, info.poll; 0 = not said), nextPollAt
+   * (when it should ask next, ms; a job submitted now starts by then), limited (over its plan's limit until
    * limitedUntil), engines (ids), can ({ engine: ["web", "input", "image"] }), models, info, status, seenAt }.
    */
   async computers(user) {
     return (await this.store.connections(user)).map(({ tokenHash: _t, ...c }) => {
       const engines = workerEngines(c.info || {});
+      const pollSeconds = Math.max(0, Math.min(86_400, Number(c.info?.poll) || 0));
       return {
-        ...c, online: c.status === "active" && now() - (c.seenAt || 0) < this.onlineMs, limited: (c.limitedUntil || 0) > now(),
+        ...c, online: c.status === "active" && now() - (c.seenAt || 0) < this.onlineMs + pollSeconds * 1000, limited: (c.limitedUntil || 0) > now(),
+        pollSeconds, nextPollAt: (c.seenAt || 0) + pollSeconds * 1000,
         engines: engines.map((e) => e.id), can: Object.fromEntries(engines.map((e) => [e.id, e.can])), models: Object.fromEntries(engines.map((e) => [e.id, e.models])),
       };
     });

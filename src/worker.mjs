@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { call } from "./client.mjs";
-import { concurrencyOf, enginesOf, ensureConfig, isDefaultModel, pickModel, readConfig, workingConnections } from "./config.mjs";
+import { chooseEngine, concurrencyOf, defaultsOf, enginesOf, ensureConfig, needsOf, readConfig, workingConnections } from "./config.mjs";
 import { ENGINES, detect } from "./engines/index.mjs";
 import { LIMIT_RE, resetTime } from "./limits.mjs";
 import { addJob, housekeep } from "./history.mjs";
@@ -68,6 +68,8 @@ function infoOf(engines, concurrency) {
     ...Object.fromEntries(ready.map((e) => [e.id, e.status.version])),
     plan: ready.map((e) => `${e.id}:${e.status.plan || "?"}`).join(" "),
     can: Object.fromEntries(ready.map((e) => [e.id, e.can.join(",")])),
+    // the AI each kind of job runs on when its app names none: an app that sees this leaves the choice to the worker
+    defaults: Object.fromEntries(Object.entries(defaultsOf(readConfig())).filter(([, d]) => d.engine).map(([kind, d]) => [kind, d.engine])),
     models: Object.fromEntries(ready.filter((e) => e.status.models).map((e) => [e.id, e.status.models.slice(0, 30).join(",")])),
     concurrency,
     os: process.platform,
@@ -80,11 +82,17 @@ function infoOf(engines, concurrency) {
  */
 async function runJob(connection, job, engines, running, key) {
   const server = (action, body) => call(connection, action, body);
-  const engineId = job.engine || "claude";
-  const engine = ENGINES[engineId];
-  const found = engines[engineId];
   const started = Date.now();
   const where = `${connection.name || host(connection.url)} #${job.id} ${job.label || ""}`.trim();
+  // the app's AI and model, else the default set on this computer for the job's kind (config.mjs chooseEngine)
+  const pick = chooseEngine(readConfig(), job, engines);
+  const engineId = pick.engine;
+  const engine = ENGINES[engineId];
+  const found = engines[engineId];
+  const kindName = { text: "ข้อความ", image: "รูป", video: "วิดีโอ" }[pick.kind];
+  if (pick.from === "default") log(`  ${where}: ใช้ ${engine?.LABEL || engineId}${pick.model ? ` ${pick.model}` : ""} (ค่าเริ่มต้นงาน${kindName})`);
+  if (pick.from === "first" && pick.skipped) log(`  ${where}: ค่าเริ่มต้นงาน${kindName} (${pick.skipped}) ทำงานนี้ไม่ได้ตอนนี้ ใช้ ${engine?.LABEL || engineId} แทน`);
+  job = { ...job, engine: engineId, model: pick.model };
   let kill = null;
   let stopped = "";
   const app = connection.name || host(connection.url);
@@ -102,7 +110,9 @@ async function runJob(connection, job, engines, running, key) {
   let result;
   try {
     if (!engine || !found?.ready) throw new Error(`เครื่องนี้ใช้ ${engine?.LABEL || engineId} ไม่ได้ (ไม่ได้ติดตั้ง ปิดไว้ หรือยังไม่ได้ล็อกอิน)`);
-    if ((Array.isArray(job.tools) ? job.tools : []).includes("image") && !engine.CAN.includes("image")) throw new Error(`${engine.LABEL} สร้างรูปไม่ได้: ใช้ codex กับงานสร้างรูป`);
+    const want = needsOf(job);
+    if (want.includes("video") && !engine.CAN.includes("video")) throw new Error(`${engine.LABEL} ทำวิดีโอไม่ได้ (ยังไม่มี AI ในเครื่องนี้ที่ทำวิดีโอได้)`);
+    if (want.includes("image") && !engine.CAN.includes("image")) throw new Error(`${engine.LABEL} สร้างรูปไม่ได้: ใช้ AI ที่สร้างรูปได้ (เช่น codex)`);
     let input = null;
     if (job.input) {
       const reply = await server("input", { id: job.id });
@@ -110,11 +120,6 @@ async function runJob(connection, job, engines, running, key) {
       if (!input.length) throw new Error("ไม่ได้รับไฟล์แนบของงานจากระบบ");
     }
     if (stopped) throw new Error(stopped);
-    const picture = (Array.isArray(job.tools) ? job.tools : []).includes("image") || Boolean(input?.some((block) => block.type === "image"));
-    const model = pickModel(readConfig(), engineId, job, picture);
-    if (model && isDefaultModel(job.model)) log(`  ${where}: ใช้โมเดล ${model} ตามที่ตั้งในเครื่อง (งาน${picture ? "รูป" : "ข้อความ"})`);
-    job = { ...job, model };
-    if (running.get(key)) running.get(key).model = model;
     result = await engine.runJob(found.bin, job, { input, onText: (t) => { text = t; }, register: (fn) => { kill = fn; if (stopped) fn(stopped); } });
   } catch (error) {
     result = { output: "", error: stopped || error?.message || String(error), detail: "", usage: {}, model: job.model || "", sources: [], searches: 0, images: [] };
@@ -219,7 +224,7 @@ export async function startWorker({ stop, lock = true } = {}) {
         for (const job of reply.jobs || []) {
           const key = `${connection.url}#${job.id}`;
           if (running.has(key)) continue;
-          log(`→ ${label} #${job.id} ${job.label || ""} (${job.engine || "claude"} ${job.model || ""}${job.tools?.length ? ` • ${job.tools.join(",")}` : ""}${job.input ? " • ไฟล์แนบ" : ""})`);
+          log(`→ ${label} #${job.id} ${job.label || ""} (${job.engine || "อัตโนมัติ"} ${job.model || ""}${job.tools?.length ? ` • ${job.tools.join(",")}` : ""}${job.input ? " • ไฟล์แนบ" : ""})`);
           running.set(key, null);
           runJob(connection, job, engines, running, key).finally(() => { running.delete(key); changed(); });
         }

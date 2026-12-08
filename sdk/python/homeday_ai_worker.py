@@ -41,7 +41,7 @@ DEFAULT_CAN = {"claude": ["web", "input"], "codex": ["web", "input", "image"], "
 
 
 def _needs(job):
-    want = [t for t in (job.get("tools") or []) if t in ("web", "image")]
+    want = [t for t in (job.get("tools") or []) if t in ("web", "image", "video")]
     if job.get("input"):
         want.append("input")
     return set(want)
@@ -311,6 +311,9 @@ class AiWorker:
             engine = next((e for e in ([job["engine"]] if job.get("engine") else engines) if e in engines and want <= can(e)), None)
             if not engine:
                 continue
+            # no AI nor model named, and the worker has defaults (info.defaults): the worker picks its owner's default for the kind
+            if not job.get("engine") and not job.get("model") and isinstance(info.get("defaults"), dict):
+                engine = ""
             if self.store.update_job(job["id"], {"status": "running", "engine": engine, "claimed_by": conn["id"], "claimed_at": t, "beat_at": t}, "queued"):
                 wire = {"id": job["id"], "engine": engine, "model": job.get("model") or "", "system": job.get("system") or "", "prompt": job.get("prompt") or "",
                         "label": job.get("label") or "", "tools": job.get("tools") or [], "input": bool(job.get("input"))}
@@ -420,9 +423,10 @@ class AiWorker:
 
     # --- running AI work ---
 
-    def submit(self, user, prompt="", system="", engine="", model="", tools=None, images=None, input=None, label="", max_turns=0, computer=None):
+    def submit(self, user, prompt="", system="", engine="", model="", tools=None, images=None, input=None, label="", max_turns=0, computer=None, kind="text"):
         """
-        Queues a job for one of the user's computers; returns its id. engine: left out = any engine that can do it.
+        Queues a job for one of the user's computers; returns its id. kind: "text", "image" or "video" (what to make).
+        engine: left out = the computer owner's default AI for the kind (else the first that can do it); model goes with it.
         tools: ["web"], ["image"] (create pictures). images: [{"data": base64 str or bytes, "media_type": "image/png"}].
         """
         blocks = list(input or [])
@@ -433,7 +437,7 @@ class AiWorker:
                            "source": {"type": "base64", "media_type": mt, "data": base64.b64encode(data).decode() if isinstance(data, (bytes, bytearray)) else str(data)}})
         return self.store.add_job({
             "user": str(user), "connection": computer, "engine": engine or "", "model": model or "", "system": system or "", "prompt": prompt or "",
-            "tools": list(tools or []), "max_turns": max_turns or 0, "label": str(label or "")[:120], "input": blocks or None, "status": "queued",
+            "tools": list(dict.fromkeys(list(tools or []) + ([kind] if kind in ("image", "video") else []))), "max_turns": max_turns or 0, "label": str(label or "")[:120], "input": blocks or None, "status": "queued",
             "output": "", "images": [], "sources": [], "usage": {}, "error": "", "created_at": _now(), "claimed_by": None,
         })
 

@@ -7,8 +7,8 @@ import { host } from "./log.mjs";
  *   { "connections": [{ "url", "token", "name", "enabled", "addedAt" }], "concurrency": 1–4, "paused": false,
  *     "autoUpdate": true, "autoConnect": true (both when left out),
  *     "engines": ["claude", "codex", …] (the AIs this computer may use; every one found when left out),
- *     "models": { "<engine>": { "text": "sonnet", "image": "opus" } } (the model a job gets when its app asks for the
- *     default one: "image" for jobs that make or send pictures, "text" for the rest; empty = the AI's own default) }
+ *     "defaults": { "text": { "engine": "claude", "model": "opus" }, "image": { … }, "video": { … } } (the AI and model a
+ *     job of that kind runs on when its app names no AI; none set = the first AI ready for it) }
  * A connection without a token is an app listed but not connected yet: "เชื่อมต่อ" signs in through the browser and
  * fills the token in. A new computer lists no app; its owner adds the ones they use. Read again every round by the running worker,
  * so changes from the status page or the command line take effect without a restart.
@@ -88,16 +88,14 @@ export function setSettings(patch) {
   if ("autoConnect" in patch) next.autoConnect = Boolean(patch.autoConnect);
   if ("autoUpdate" in patch) next.autoUpdate = Boolean(patch.autoUpdate);
   if ("engines" in patch) next.engines = [...new Set((Array.isArray(patch.engines) ? patch.engines : String(patch.engines).split(",")).map((e) => String(e).trim()).filter(Boolean))];
-  if ("model" in patch) {
-    const { engine, kind, value } = patch.model;
-    if (!/^[a-z]+$/.test(String(engine)) || !["text", "image"].includes(kind)) throw new Error("ตั้งโมเดลไม่ได้: AI หรือประเภทงานไม่ถูกต้อง");
-    const name = cleanModel(value);
-    const models = { ...modelsOf(next) };
-    const set = { ...(models[engine] || {}) };
-    if (name) set[kind] = name; else delete set[kind];
-    if (Object.keys(set).length) models[engine] = set; else delete models[engine];
-    next.models = models;
+  if ("default" in patch) {
+    const { kind, engine = "", model = "" } = patch.default || {};
+    if (!KINDS.includes(kind) || !/^[a-z]*$/.test(String(engine))) throw new Error("ตั้งค่าเริ่มต้นไม่ได้: ประเภทงานหรือ AI ไม่ถูกต้อง");
+    const defaults = { ...(next.defaults && typeof next.defaults === "object" ? next.defaults : {}) };
+    if (engine) defaults[kind] = { engine, model: cleanModel(model) }; else delete defaults[kind];
+    next.defaults = defaults;
   }
+  delete next.models; // per-AI defaults of 1.2.0–1.2.1, replaced by `defaults`
   if ("concurrency" in patch) next.concurrency = Math.max(1, Math.min(4, Math.floor(Number(patch.concurrency)) || 2));
   saveConfig(next);
   return next;
@@ -105,9 +103,6 @@ export function setSettings(patch) {
 
 /** The AIs this computer may use (src/engines), or null: every one found. */
 export const enginesOf = (config) => (Array.isArray(config.engines) ? config.engines : null);
-
-/** The default models set on this computer: { engine: { text, image } }. */
-export const modelsOf = (config) => (config.models && typeof config.models === "object" && !Array.isArray(config.models) ? config.models : {});
 
 /** A job's model that means "the default": none, "default" or "any". */
 export const isDefaultModel = (model) => ["", "default", "any"].includes(String(model ?? "").trim().toLowerCase());
@@ -120,14 +115,43 @@ export function cleanModel(value) {
   return name;
 }
 
+/** The kinds of job a default AI can be set for. */
+export const KINDS = ["text", "image", "video"];
+
+/** A job's kind: "video" or "image" when its tools ask to make one, else "text" (reading pictures is a text job). */
+export function kindOf(job) {
+  const tools = Array.isArray(job.tools) ? job.tools : [];
+  return tools.includes("video") ? "video" : tools.includes("image") ? "image" : "text";
+}
+
+/** What a job needs its AI to be able to do (engine CAN): "web", "input" (pictures/PDFs in), "image", "video". */
+export function needsOf(job) {
+  const tools = Array.isArray(job.tools) ? job.tools : [];
+  return [...new Set([...tools.filter((t) => ["web", "image", "video"].includes(t)), ...(job.input ? ["input"] : [])])];
+}
+
+/** The default AI and model set for each kind of job: { text: { engine, model }, image, video } ("" = not set). */
+export function defaultsOf(config) {
+  const set = config.defaults && typeof config.defaults === "object" ? config.defaults : {};
+  return Object.fromEntries(KINDS.map((kind) => [kind, { engine: String(set[kind]?.engine || ""), model: String(set[kind]?.model || "") }]));
+}
+
 /**
- * The model a job runs on: the one its app named, else the default this computer set for the engine (the picture
- * one for a job that makes or sends pictures, falling back to the text one), else "" (the AI's own default).
+ * The AI and model a job runs on (`engines` as detect() gives them, in order). A job that names its AI runs on it with
+ * the model it names (none: that AI's own default). A job that names none runs on the default set for its kind when
+ * that AI is ready and can do what the job asks, else on the first ready AI that can; the model is the job's, else
+ * the default's. `from`: "job", "default", "first" (`skipped` = the default that could not take it) or "none".
  */
-export function pickModel(config, engine, job, picture) {
-  if (!isDefaultModel(job.model)) return String(job.model).trim();
-  const set = modelsOf(config)[engine] || {};
-  return (picture && set.image) || set.text || "";
+export function chooseEngine(config, job, engines) {
+  const model = isDefaultModel(job.model) ? "" : String(job.model).trim();
+  const kind = kindOf(job);
+  if (job.engine) return { engine: String(job.engine), model, kind, from: "job", skipped: "" };
+  const want = needsOf(job);
+  const fits = (id) => Boolean(engines[id]?.ready) && want.every((w) => (engines[id].can || []).includes(w));
+  const set = defaultsOf(config)[kind];
+  if (set.engine && fits(set.engine)) return { engine: set.engine, model: model || set.model, kind, from: "default", skipped: "" };
+  const first = Object.keys(engines).find(fits);
+  return { engine: first || set.engine || "claude", model, kind, from: first ? "first" : "none", skipped: set.engine };
 }
 
 export const concurrencyOf = (config) => Math.max(1, Math.min(4, Number(process.env.HOMEDAY_AI_WORKER_CONCURRENCY || config.concurrency) || 2));

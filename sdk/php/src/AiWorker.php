@@ -227,13 +227,15 @@ class AiWorker
         foreach ($queued as $j) {
             if (count($jobs) >= $free) break;
             if (!empty($j['connection']) && (int) $j['connection'] !== $conn['id']) continue;
-            $want = array_values(array_filter($j['tools'] ?? [], function ($x) { return $x === 'web' || $x === 'image'; }));
+            $want = array_values(array_filter($j['tools'] ?? [], function ($x) { return $x === 'web' || $x === 'image' || $x === 'video'; }));
             if (!empty($j['input'])) $want[] = 'input';
             $engine = null;
             foreach (!empty($j['engine']) ? [$j['engine']] : $engines as $e) {
                 if (in_array($e, $engines, true) && !array_diff($want, $can($e))) { $engine = $e; break; }
             }
             if (!$engine) continue;
+            // no AI nor model named, and the worker has defaults (info.defaults): the worker picks its owner's default for the kind
+            if (empty($j['engine']) && empty($j['model']) && is_array($info['defaults'] ?? null)) $engine = '';
             if ($this->updateJob($j['id'], ['status' => 'running', 'engine' => $engine, 'claimed_by' => $conn['id'], 'claimed_at' => $t, 'beat_at' => $t], 'queued')) {
                 $wire = ['id' => $j['id'], 'engine' => $engine, 'model' => $j['model'] ?? '', 'system' => $j['system'] ?? '', 'prompt' => $j['prompt'] ?? '',
                     'label' => $j['label'] ?? '', 'tools' => $j['tools'] ?? [], 'input' => !empty($j['input'])];
@@ -364,8 +366,8 @@ class AiWorker
     /* ------------------------------------------------------------ running AI work ------------------------------------------------------------ */
 
     /**
-     * Queues a job for one of the user's computers; returns its id. $job: user, prompt, system, engine (any when left
-     * out), model, tools (['web'], ['image'] to create pictures), images ([['data' => base64, 'media_type' => 'image/png']]),
+     * Queues a job for one of the user's computers; returns its id. $job: user, prompt, system, kind ('text', 'image' or
+     * 'video': what to make), engine (left out: the computer owner's default AI for the kind), model, tools (['web'], ['image'] to create pictures), images ([['data' => base64, 'media_type' => 'image/png']]),
      * input (content blocks), label, max_turns, computer (one computer's id).
      */
     public function submit(array $job): int
@@ -376,8 +378,9 @@ class AiWorker
             $mt = $img['media_type'] ?? 'image/png';
             $blocks[] = ['type' => $mt === 'application/pdf' ? 'document' : 'image', 'source' => ['type' => 'base64', 'media_type' => $mt, 'data' => $img['data']]];
         }
+        $tools = array_values(array_unique(array_merge($job['tools'] ?? [], in_array($job['kind'] ?? '', ['image', 'video'], true) ? [$job['kind']] : [])));
         $data = ['user' => (string) $job['user'], 'connection' => $job['computer'] ?? null, 'engine' => $job['engine'] ?? '', 'model' => $job['model'] ?? '',
-            'system' => $job['system'] ?? '', 'prompt' => $job['prompt'] ?? '', 'tools' => $job['tools'] ?? [], 'max_turns' => $job['max_turns'] ?? 0,
+            'system' => $job['system'] ?? '', 'prompt' => $job['prompt'] ?? '', 'tools' => $tools, 'max_turns' => $job['max_turns'] ?? 0,
             'label' => mb_substr((string) ($job['label'] ?? ''), 0, 120), 'input' => $blocks ?: null, 'output' => '', 'images' => [], 'sources' => [],
             'usage' => new \stdClass(), 'error' => '', 'created_at' => microtime(true)];
         $this->q('INSERT INTO hdw_jobs (user_id, status, claimed_by, data) VALUES (?, ?, NULL, ?)', [$data['user'], 'queued', json_encode($data)]);

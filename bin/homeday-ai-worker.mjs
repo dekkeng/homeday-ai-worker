@@ -7,8 +7,8 @@
  *   homeday-ai-worker connect <addr>   connect an app by signing in on it in the browser (e.g. app.example.com)
  *   homeday-ai-worker add <key>        connect an app with a key (hdw1.…) the app made
  *   homeday-ai-worker engines [ids]    the AIs this computer uses: claude,codex,gemini,copilot,ollama (no ids: list)
- *   homeday-ai-worker model [ai] [text|image] [name|default]
- *                                      the model a job gets when its app asks for the default one (no args: list)
+ *   homeday-ai-worker default [text|image|video] [ai|auto] [model]
+ *                                      the AI and model a job of that kind runs on when its app names no AI (no args: list)
  *   homeday-ai-worker list             the apps on this computer
  *   homeday-ai-worker remove <n>       remove one (number from list, name or address)
  *   homeday-ai-worker status           engines found, sign-in, each app's answer, auto-start
@@ -24,7 +24,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { hostname } from "node:os";
 import { call } from "../src/client.mjs";
-import { addConnection, enginesOf, modelsOf, readConfig, removeConnection, setSettings } from "../src/config.mjs";
+import { addConnection, defaultsOf, enginesOf, readConfig, removeConnection, setSettings } from "../src/config.mjs";
 import { detect, ENGINES } from "../src/engines/index.mjs";
 import { parseKey } from "../src/key.mjs";
 import { host, log, setQuiet } from "../src/log.mjs";
@@ -166,16 +166,16 @@ async function main() {
     const on = enginesOf(readConfig()) || Object.keys(ENGINES);
     return say(`AI ที่ใช้บนเครื่องนี้: ${on.map((id) => ENGINES[id]?.LABEL || id).join(", ")}`);
   }
-  if (command === "model") {
-    const [id = "", kind = "", value] = args.map((s) => s.trim());
-    const show = () => say("โมเดลเริ่มต้น (ใช้เมื่อระบบไม่ระบุโมเดล หรือส่ง default):", ...Object.values(ENGINES).map((e) => {
-      const set = modelsOf(readConfig())[e.ID] || {};
-      return `  ${e.ID}: งานข้อความ ${set.text || "ค่าเริ่มต้นของ AI"} • งานรูป ${set.image || (set.text ? `${set.text} (เหมือนงานข้อความ)` : "ค่าเริ่มต้นของ AI")}`;
-    }));
-    if (!id) return show();
-    if (!ENGINES[id.toLowerCase()]) return say(`ไม่รู้จัก: ${id} (มี ${Object.keys(ENGINES).join(", ")})`);
-    if (!["text", "image"].includes(kind) || value === undefined) return say("ใช้: homeday-ai-worker model <ai> <text|image> <ชื่อโมเดล|default>   เช่น model claude text opus");
-    try { setSettings({ model: { engine: id.toLowerCase(), kind, value } }); } catch (error) { return say(error.message); }
+  if (command === "default") {
+    const [kind = "", id = "", model = ""] = args.map((a) => a.trim());
+    const names = { text: "งานข้อความ", image: "งานรูป", video: "งานวิดีโอ" };
+    const show = () => say("เมื่อแอปไม่ระบุ AI:", ...Object.entries(defaultsOf(readConfig())).map(([k, d]) =>
+      `  ${names[k]} (${k}): ${d.engine ? `${ENGINES[d.engine]?.LABEL || d.engine} • ${d.model || "โมเดลเริ่มต้นของ AI"}` : "อัตโนมัติ (AI ตัวแรกที่พร้อม)"}`));
+    if (!kind) return show();
+    if (!names[kind] || !id) return say("ใช้: homeday-ai-worker default <text|image|video> <ai|auto> [โมเดล]   เช่น default text claude opus, default image codex");
+    const engine = id.toLowerCase() === "auto" ? "" : id.toLowerCase();
+    if (engine && !ENGINES[engine]) return say(`ไม่รู้จัก: ${id} (มี ${Object.keys(ENGINES).join(", ")} หรือ auto)`);
+    try { setSettings({ default: { kind, engine, model } }); } catch (error) { return say(error.message); }
     return show();
   }
   if (command === "remove") {

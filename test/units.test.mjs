@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { makeKey, parseKey } from "../src/key.mjs";
 import { resetTime } from "../src/limits.mjs";
 import { urlsIn, verifyUrls } from "../src/sources.mjs";
-import { cleanModel, isDefaultModel, pickModel } from "../src/config.mjs";
+import { chooseEngine, cleanModel, isDefaultModel, kindOf } from "../src/config.mjs";
 
 test("a connection key carries the endpoint, token and name, and is checked", () => {
   const key = makeKey({ url: "https://app.example.com/api/ai-worker", token: "hdw_" + "x".repeat(40), name: "Example App" });
@@ -29,15 +29,26 @@ test("finds cited addresses and keeps only the ones that open", async () => {
   assert.deepEqual(await verifyUrls(["https://ok.example/1", "https://gone.example/2"], fetcher), ["https://ok.example/1"]);
 });
 
-test("picks a job's model: the app's, else the computer's default for text or picture jobs, else the AI's own", () => {
-  const config = { models: { claude: { text: "opus", image: "haiku" }, ollama: { image: "gemma3" }, codex: { text: "gpt-6-sol" } } };
-  assert.equal(pickModel(config, "claude", { model: "sonnet" }, false), "sonnet");
-  assert.equal(pickModel(config, "claude", { model: "default" }, false), "opus");
-  assert.equal(pickModel(config, "claude", {}, true), "haiku");
-  assert.equal(pickModel(config, "codex", { model: "" }, true), "gpt-6-sol"); // no picture model: the text one
-  assert.equal(pickModel(config, "ollama", { model: "any" }, false), ""); // nothing set: the AI's own
-  assert.equal(pickModel(config, "ollama", {}, true), "gemma3");
-  assert.equal(pickModel({}, "gemini", { model: "Default" }, false), "");
+test("picks a job's AI: the one the app names with its model, else the default set for the job's kind, else the first that can", () => {
+  const engines = {
+    claude: { ready: true, can: ["web", "input"] },
+    codex: { ready: true, can: ["web", "input", "image"] },
+    gemini: { ready: false, can: ["web", "input"] },
+    ollama: { ready: true, can: ["input"] },
+  };
+  const config = { defaults: { text: { engine: "ollama", model: "qwen2.5:3b" }, image: { engine: "codex", model: "gpt-6-sol" }, video: { engine: "gemini", model: "" } } };
+  const pick = (job, c = config) => { const p = chooseEngine(c, job, engines); return `${p.engine}|${p.model}|${p.from}`; };
+  assert.equal(pick({ engine: "claude", model: "opus" }), "claude|opus|job");
+  assert.equal(pick({ engine: "claude", model: "default" }), "claude||job"); // named AI, no model: its own default
+  assert.equal(pick({ prompt: "x" }), "ollama|qwen2.5:3b|default");
+  assert.equal(pick({ tools: ["image"] }), "codex|gpt-6-sol|default");
+  assert.equal(pick({ input: true }), "ollama|qwen2.5:3b|default"); // reading a picture is a text job
+  assert.equal(pick({ tools: ["web"] }), "claude||first"); // the text default (ollama) cannot search the web
+  assert.equal(chooseEngine(config, { tools: ["web"] }, engines).skipped, "ollama");
+  assert.equal(pick({ tools: ["video"] }), "gemini||none"); // nothing can make videos: the set one, which will say so
+  assert.equal(pick({}, {}), "claude||first");
+  assert.equal(pick({ tools: ["image"] }, {}), "codex||first");
+  assert.equal(kindOf({ tools: ["web", "image"] }), "image");
   assert.ok(isDefaultModel(undefined) && isDefaultModel(" default ") && !isDefaultModel("opus"));
   assert.equal(cleanModel("qwen2.5:3b"), "qwen2.5:3b");
   assert.equal(cleanModel("default"), "");

@@ -17,7 +17,65 @@ const now = () => Date.now();
 
 /** What a job asks for that not every engine can do (worker info.can; older workers send none). */
 const DEFAULT_CAN = { claude: ["web", "input"], codex: ["web", "input", "image"], gemini: ["web", "input"], copilot: ["web", "input"], ollama: ["input"] };
-const needs = (job) => [...new Set([...(job.tools || []).filter((t) => t === "web" || t === "image"), ...(job.input ? ["input"] : [])])];
+/** A job's tools with its kind: "image" / "video" jobs make one (a "text" job, the default, needs nothing more). */
+const toolsOf = (job) => [...new Set([...(Array.isArray(job.tools) ? job.tools : []), ...(job.kind === "image" ? ["image"] : job.kind === "video" ? ["video"] : [])])];
+const needs = (job) => [...new Set([...toolsOf(job).filter((t) => t === "web" || t === "image" || t === "video"), ...(job.input ? ["input"] : [])])];
+/** A job's kind from what it asks for: "video", "image" or "text". */
+const kindOf = (job) => { const tools = toolsOf(job); return tools.includes("video") ? "video" : tools.includes("image") ? "image" : "text"; };
+const csv = (value) => String(value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+const sleep = (ms, signal) => new Promise((resolve) => {
+  const timer = setTimeout(resolve, ms);
+  signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+});
+
+/** What a worker says about itself, as kept on the connection: short strings, numbers, and `can` / `models` (one comma list per engine). */
+export function cleanInfo(value) {
+  const out = {};
+  if (!value || typeof value !== "object") return out;
+  for (const [key, item] of Object.entries(value).slice(0, 30)) {
+    const name = key.slice(0, 40);
+    if (typeof item === "string") out[name] = item.slice(0, 300);
+    else if (typeof item === "number" || typeof item === "boolean") out[name] = item;
+    else if ((name === "can" || name === "models" || name === "defaults") && item && typeof item === "object") out[name] = Object.fromEntries(Object.entries(item).slice(0, 12).map(([engine, list]) => [engine.slice(0, 30), String(list ?? "").slice(0, 2000)]));
+  }
+  return out;
+}
+
+/** The pictures in a finish message that are real base64 images (at most `max`, about `maxBytes` of base64 in all). */
+export function cleanImages(value, { max = 4, maxBytes = 40_000_000 } = {}) {
+  const out = [];
+  let size = 0;
+  for (const block of Array.isArray(value) ? value.slice(0, 8) : []) {
+    const source = block?.source;
+    if (block?.type !== "image" || source?.type !== "base64" || !/^image\/(png|jpeg|webp|gif)$/.test(String(source.media_type))) continue;
+    if (typeof source.data !== "string" || !source.data || !/^[A-Za-z0-9+/=\r\n]+$/.test(source.data.slice(0, 200))) continue;
+    size += source.data.length;
+    if (size > maxBytes || out.length >= max) break;
+    out.push({ type: "image", source: { type: "base64", media_type: source.media_type, data: source.data } });
+  }
+  return out;
+}
+
+/**
+ * The engines a worker reported (info.engines, in its order) with what each can do (info.can, or the known defaults
+ * for workers that do not say). A worker that reports no `engines` at all predates them and runs Claude Code.
+ */
+export function workerEngines(info = {}) {
+  const ids = info && "engines" in info ? csv(info.engines) : ["claude"];
+  return ids.map((id) => ({ id, can: info?.can ? csv(info.can[id]) : DEFAULT_CAN[id] || [], models: csv(info?.models?.[id]) }));
+}
+
+/**
+ * The engine a job runs on with these engines: the one it names, else the worker owner's default for its kind
+ * (`defaults`, the worker's info.defaults) when that one can do it, else the first that can do what it asks.
+ */
+export function pickEngine(engines, job, defaults = null) {
+  const want = needs(job);
+  const fits = (e) => want.every((w) => e.can.includes(w));
+  if (job.engine) return engines.find((e) => e.id === job.engine && fits(e))?.id || "";
+  const preferred = defaults && typeof defaults === "object" ? engines.find((e) => e.id === defaults[kindOf(job)] && fits(e)) : null;
+  return preferred?.id || engines.find(fits)?.id || "";
+}
 
 export class AiWorkerError extends Error {
   /** code: "no_worker" (no computer took it in time), "failed", "limited" (the plan's limit), "timeout", "cancelled". */
@@ -50,6 +108,8 @@ export class MemoryStore {
   }
   async queuedJobs(user, limit) { return [...this.j.values()].filter((j) => j.user === String(user) && j.status === "queued").slice(0, limit).map((j) => structuredClone(j)); }
   async runningJobs(connectionId) { return [...this.j.values()].filter((j) => j.status === "running" && j.claimedBy === Number(connectionId)).map((j) => structuredClone(j)); }
+  /** Optional: removes jobs created before `before` (ms) and expired link codes. */
+  async prune(before) { for (const [id, j] of this.j) if (j.createdAt < before) this.j.delete(id); for (const [h, c] of this.codes) if (c.expiresAt < now()) this.codes.delete(h); }
 }
 
 /** SQLite through node:sqlite (Node 22.5+): one file, survives restarts, fine for one server. */
@@ -88,6 +148,11 @@ export class SqliteStore {
   }
   async queuedJobs(user, limit) { const db = await this.open(); return db.prepare("SELECT * FROM hdw_jobs WHERE user = ? AND status = 'queued' ORDER BY id LIMIT ?").all(String(user), limit).map((r) => this.#job(r)); }
   async runningJobs(connectionId) { const db = await this.open(); return db.prepare("SELECT * FROM hdw_jobs WHERE status = 'running' AND claimed_by = ?").all(Number(connectionId)).map((r) => this.#job(r)); }
+  async prune(before) {
+    const db = await this.open();
+    db.prepare("DELETE FROM hdw_jobs WHERE json_extract(data, '$.createdAt') < ?").run(before);
+    db.prepare("DELETE FROM hdw_codes WHERE json_extract(data, '$.expiresAt') < ?").run(now());
+  }
 }
 
 /* ---------------------------------------------------------------- allow page ---------------------------------------------------------------- */
@@ -107,8 +172,12 @@ export class AiWorker {
    * name: your app's name (shown on the worker). linkUrl: the full address of your allow page (same site as the
    * endpoint). secret: any long random string, the same on every server of the app (signs the allow form).
    * store: MemoryStore (default), SqliteStore or your own. lang: "en" or "th" for the allow page.
+   * hashToken: how tokens and link codes are hashed before they reach the store (default SHA-256, base64url); an app
+   * that already keeps hashes another way passes its own so connected computers keep working.
+   * onlineMs: a computer seen within this long counts as online. limitPauseMs: how long a computer that hit its
+   * plan's limit gets no work when it does not say until when (a reset time it gives is used, up to 8 days).
    */
-  constructor({ name, linkUrl, secret, store, lang = "en", heartbeatMs = 2 * MIN } = {}) {
+  constructor({ name, linkUrl, secret, store, lang = "en", heartbeatMs = 2 * MIN, hashToken, onlineMs = 30_000, limitPauseMs = 60 * MIN } = {}) {
     if (!name) throw new Error("AiWorker: name is required");
     this.name = name;
     this.linkUrl = linkUrl || "";
@@ -116,6 +185,9 @@ export class AiWorker {
     this.store = store || new MemoryStore();
     this.texts = TEXTS[lang] || TEXTS.en;
     this.heartbeatMs = heartbeatMs;
+    this.hash = hashToken || sha256;
+    this.onlineMs = onlineMs;
+    this.limitPauseMs = limitPauseMs;
   }
 
   /* --- the endpoint (PROTOCOL.md): GET answers who the app is, POST {action} does the rest --- */
@@ -127,7 +199,7 @@ export class AiWorker {
     try {
       if (body.action === "link") return await this.#link(body);
       const token = /^Bearer\s+(\S+)$/i.exec(authorization || "")?.[1];
-      const conn = token ? await this.store.connectionByToken(sha256(token)) : null;
+      const conn = token ? await this.store.connectionByToken(this.hash(token)) : null;
       if (!conn || conn.status !== "active") return { status: 401, body: { error: "unknown or revoked token" } };
       switch (body.action) {
         case "poll": return { status: 200, body: await this.#poll(conn, body) };
@@ -143,15 +215,16 @@ export class AiWorker {
 
   async #link({ code, verifier }) {
     if (typeof code !== "string" || typeof verifier !== "string") return { status: 400, body: { error: "code and verifier are required" } };
-    const saved = await this.store.takeCode(sha256(code));
+    const saved = await this.store.takeCode(this.hash(code));
     if (!saved || saved.expiresAt < now() || sha256(verifier) !== saved.challenge) return { status: 400, body: { error: "invalid or expired code" } };
     const token = `hdw_${b64url(randomBytes(32))}`;
-    await this.store.addConnection({ user: saved.user, userLabel: saved.userLabel || "", name: saved.computer || "computer", tokenHash: sha256(token), status: "active", info: {}, seenAt: 0, limitedUntil: 0, createdAt: now() });
+    await this.store.addConnection({ user: saved.user, userLabel: saved.userLabel || "", name: saved.computer || "computer", tokenHash: this.hash(token), status: "active", info: {}, seenAt: 0, limitedUntil: 0, createdAt: now() });
     return { status: 200, body: { token, name: this.name, account: saved.userLabel || "" } };
   }
 
-  async #poll(conn, { free = 0, running = [], info = {} }) {
+  async #poll(conn, { free = 0, running = [], info: raw = {} }) {
     const t = now();
+    const info = cleanInfo(raw);
     await this.store.updateConnection(conn.id, { seenAt: t, info, name: String(info.name || conn.name).slice(0, 100) });
     const stop = [];
     for (const id of Array.isArray(running) ? running : []) {
@@ -163,17 +236,21 @@ export class AiWorker {
       if (t - (job.beatAt || job.claimedAt) > this.heartbeatMs) await this.store.updateJob(job.id, { status: "failed", error: "the computer stopped answering", finishedAt: t }, "running");
     }
     if (conn.limitedUntil > t) return { status: "limited", limitedUntil: new Date(conn.limitedUntil).toISOString(), jobs: [], stop };
-    const engines = String(info.engines || "").split(",").filter(Boolean);
-    const can = (engine) => String(info.can?.[engine] ?? "").split(",").filter(Boolean).concat(info.can ? [] : DEFAULT_CAN[engine] || []);
+    const engines = workerEngines(info);
     const jobs = [];
-    for (const job of free > 0 ? await this.store.queuedJobs(conn.user, 50) : []) {
-      if (jobs.length >= free) break;
-      if (job.connection && Number(job.connection) !== conn.id) continue;
-      const want = needs(job);
-      const engine = (job.engine ? [job.engine] : engines).find((e) => engines.includes(e) && want.every((w) => can(e).includes(w)));
+    const take = Math.max(0, Math.min(8, Math.floor(Number(free)) || 0));
+    for (const job of take > 0 ? await this.store.queuedJobs(conn.user, 50) : []) {
+      if (jobs.length >= take) break;
+      if (job.connection && Number(job.connection) !== Number(conn.id)) continue;
+      const engine = pickEngine(engines, job);
       if (!engine) continue;
-      if (await this.store.updateJob(job.id, { status: "running", engine, claimedBy: conn.id, claimedAt: t, beatAt: t }, "queued")) {
-        jobs.push({ id: job.id, engine, model: job.model || "", system: job.system || "", prompt: job.prompt || "", label: job.label || "", tools: job.tools || [], ...(job.maxTurns ? { maxTurns: job.maxTurns } : {}), input: Boolean(job.input) });
+      // A job that names no AI nor model, on a worker that has defaults (info.defaults): the worker picks the AI, its
+      // owner's default for the job's kind. Else the first AI that can do it, with the model for it (job.models) or job.model.
+      const workerPicks = !job.engine && !job.model && !job.models && Boolean(info.defaults) && typeof info.defaults === "object";
+      const sent = workerPicks ? "" : engine;
+      const model = workerPicks ? "" : job.model || job.models?.[engine] || "";
+      if (await this.store.updateJob(job.id, { status: "running", engine: sent, model, claimedBy: conn.id, claimedAt: t, beatAt: t }, "queued")) {
+        jobs.push({ id: job.id, engine: sent, model, system: job.system || "", prompt: job.prompt || "", label: job.label || "", tools: job.tools || [], ...(job.maxTurns ? { maxTurns: job.maxTurns } : {}), input: Boolean(job.input) });
       }
     }
     return { status: "active", limitedUntil: null, jobs, stop };
@@ -193,13 +270,21 @@ export class AiWorker {
   async #finish(conn, msg) {
     const job = await this.#mine(conn, msg.id);
     if (!job) return { ok: false };
-    const failed = Boolean(msg.error);
+    const images = cleanImages(msg.images);
+    const output = String(msg.output || "");
+    // No error, but no answer either (no text, no picture): a failure too.
+    const failed = Boolean(msg.error) || (!output.trim() && !images.length);
+    const sources = (Array.isArray(msg.sources) ? msg.sources : []).filter((url) => typeof url === "string" && /^https?:\/\//.test(url)).slice(0, 40).map((url) => url.slice(0, 500));
     await this.store.updateJob(msg.id, {
-      status: failed ? "failed" : "done", output: failed ? "" : String(msg.output || ""), error: failed ? String(msg.error) : "", limited: Boolean(msg.limited),
-      images: Array.isArray(msg.images) ? msg.images : [], sources: Array.isArray(msg.sources) ? msg.sources : [], usage: msg.usage || {},
-      engine: msg.engine || job.engine, model: msg.model || job.model || "", finishedAt: now(), input: null,
+      status: failed ? "failed" : "done", output: failed ? "" : output, error: failed ? String(msg.error || "the AI sent no answer").slice(0, 2000) : "", limited: Boolean(msg.limited),
+      images: failed ? [] : images, sources, usage: msg.usage && typeof msg.usage === "object" ? msg.usage : {},
+      engine: String(msg.engine || job.engine || "").slice(0, 30), model: String(msg.model || job.model || "").slice(0, 80), finishedAt: now(), input: null,
     }, "running");
-    if (msg.limited) await this.store.updateConnection(conn.id, { limitedUntil: Date.parse(msg.resetsAt || "") || now() + 60 * MIN });
+    if (msg.limited) {
+      const resets = Date.parse(msg.resetsAt || "");
+      const until = resets > now() && resets < now() + 8 * 24 * 60 * MIN ? resets : now() + this.limitPauseMs;
+      await this.store.updateConnection(conn.id, { limitedUntil: until, limitMessage: String(msg.error || "").slice(0, 300) });
+    }
     return { ok: true };
   }
 
@@ -211,12 +296,42 @@ export class AiWorker {
    * The "allow this computer" page. method/query/form: the request; user: the signed-in user's id (empty: not
    * signed in, send them to sign in first); userLabel: what to show (email, name). Resolves { status, headers, body }.
    */
+  /**
+   * For an app that draws its own allow page: the request the worker opened it with ({ name, challenge, state,
+   * callback }), or null when it is not a valid one (callback only on 127.0.0.1 / localhost, PKCE challenge).
+   */
+  parseLinkRequest(query = {}) {
+    const one = (k) => (typeof query[k] === "string" ? query[k] : "");
+    const callback = one("callback"), challenge = one("challenge"), state = one("state");
+    if (!CALLBACK.test(callback) || !/^[\w-]{20,100}$/.test(challenge) || !state || state.length > 200) return null;
+    return { name: one("name").replace(/[^\p{L}\p{N} ._-]/gu, "").slice(0, 100) || "computer", challenge, state, callback };
+  }
+
+  /**
+   * For an app that draws its own allow page: the signed-in `user` said allow (or not) to `request` (from
+   * parseLinkRequest, checked by your page). Resolves the address to send the browser back to, with a one-time code
+   * (10 minutes) the worker trades for its token.
+   */
+  async allowLink({ user, userLabel = "", request, decision = "allow" }) {
+    if (!user) throw new Error("allowLink: user is required");
+    const req = request && this.parseLinkRequest(request);
+    if (!req) throw new Error("allowLink: not a valid link request");
+    const back = new URL(req.callback);
+    back.searchParams.set("state", req.state);
+    if (decision === "allow") {
+      const code = b64url(randomBytes(32));
+      await this.store.saveCode(this.hash(code), { user: String(user), userLabel, challenge: req.challenge, computer: req.name, expiresAt: now() + 10 * MIN });
+      back.searchParams.set("code", code);
+    } else back.searchParams.set("error", "denied");
+    return back.toString();
+  }
+
   async linkPage({ method = "GET", query = {}, form = {}, user, userLabel = "" } = {}) {
     const p = method === "POST" ? form : query;
     const { name = "", challenge = "", state = "", callback = "" } = p;
     const html = (status, inner) => ({ status, headers: PAGE_HEADERS, body: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(this.texts.title)}</title><body style="font:16px/1.6 system-ui,sans-serif;max-width:520px;margin:12vh auto;padding:0 20px">${inner}</body>` });
     if (!user) return html(401, `<p>${esc(this.texts.signin)}</p>`);
-    if (!CALLBACK.test(callback) || !/^[\w-]{20,100}$/.test(challenge) || !state || String(state).length > 200) return html(400, `<p>${esc(this.texts.bad)}</p>`);
+    if (!this.parseLinkRequest(p)) return html(400, `<p>${esc(this.texts.bad)}</p>`);
     const sig = this.#sign(user, name, challenge, state, callback);
     if (method !== "POST") {
       const hidden = Object.entries({ name, challenge, state, callback, sig }).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join("");
@@ -226,14 +341,8 @@ export class AiWorker {
     }
     const given = Buffer.from(String(form.sig || ""));
     if (given.length !== Buffer.from(sig).length || !timingSafeEqual(given, Buffer.from(sig))) return html(400, `<p>${esc(this.texts.bad)}</p>`);
-    const back = new URL(callback);
-    back.searchParams.set("state", state);
-    if (form.decision === "allow") {
-      const code = b64url(randomBytes(32));
-      await this.store.saveCode(sha256(code), { user: String(user), userLabel, challenge, computer: String(name).slice(0, 100), expiresAt: now() + 10 * MIN });
-      back.searchParams.set("code", code);
-    } else back.searchParams.set("error", "denied");
-    return { status: 302, headers: { ...PAGE_HEADERS, Location: back.toString() }, body: "" };
+    const location = await this.allowLink({ user, userLabel, request: p, decision: form.decision === "allow" ? "allow" : "deny" });
+    return { status: 302, headers: { ...PAGE_HEADERS, Location: location }, body: "" };
   }
 
   /* --- keys, computers --- */
@@ -242,13 +351,36 @@ export class AiWorker {
   async createKey(user, { endpoint, userLabel = "", computer = "key" } = {}) {
     if (!endpoint) throw new Error("createKey: endpoint is required");
     const token = `hdw_${b64url(randomBytes(32))}`;
-    await this.store.addConnection({ user: String(user), userLabel, name: computer, tokenHash: sha256(token), status: "active", info: {}, seenAt: 0, limitedUntil: 0, createdAt: now() });
+    await this.store.addConnection({ user: String(user), userLabel, name: computer, tokenHash: this.hash(token), status: "active", info: {}, seenAt: 0, limitedUntil: 0, createdAt: now() });
     return `hdw1.${b64url(JSON.stringify({ u: endpoint, t: token, n: this.name }))}`;
   }
 
-  /** The user's computers: { id, name, online (seen in the last 30 s), engines, info, status, seenAt }. */
+  /**
+   * The user's computers: { id, name, online (seen within onlineMs), limited (over its plan's limit until
+   * limitedUntil), engines (ids), can ({ engine: ["web", "input", "image"] }), models, info, status, seenAt }.
+   */
   async computers(user) {
-    return (await this.store.connections(user)).map(({ tokenHash: _t, ...c }) => ({ ...c, online: c.status === "active" && now() - (c.seenAt || 0) < 30_000, engines: String(c.info?.engines || "").split(",").filter(Boolean) }));
+    return (await this.store.connections(user)).map(({ tokenHash: _t, ...c }) => {
+      const engines = workerEngines(c.info || {});
+      return {
+        ...c, online: c.status === "active" && now() - (c.seenAt || 0) < this.onlineMs, limited: (c.limitedUntil || 0) > now(),
+        engines: engines.map((e) => e.id), can: Object.fromEntries(engines.map((e) => [e.id, e.can])), models: Object.fromEntries(engines.map((e) => [e.id, e.models])),
+      };
+    });
+  }
+
+  /**
+   * The user's computer that would take `job` now (online, not over its plan's limit, with an engine that can do it;
+   * job.computer = that one only), most recently seen first, or null: then a job would wait for nothing.
+   */
+  async ready(user, job = {}) {
+    const list = (await this.computers(user)).filter((c) => c.online && !c.limited && (job.computer == null || Number(c.id) === Number(job.computer)));
+    list.sort((a, b) => (b.seenAt || 0) - (a.seenAt || 0));
+    for (const c of list) {
+      const engine = pickEngine(workerEngines(c.info || {}), job, c.info?.defaults);
+      if (engine) return { ...c, engine };
+    }
+    return null;
   }
 
   /** Stops a computer: its next call gets 401. */
@@ -257,17 +389,18 @@ export class AiWorker {
   /* --- running AI work --- */
 
   /**
-   * Queues a job for one of the user's computers. Resolves its id. job: { user, prompt, system, engine (any when left
-   * out), model, tools (["web"], ["image"] to create pictures), images ([{ data: base64 or Buffer, mediaType }]),
-   * input (Claude content blocks, instead of images), label, maxTurns, computer (one computer's id only) }.
+   * Queues a job for one of the user's computers. Resolves its id. job: { user, prompt, system, kind ("text", the
+   * default, "image" or "video": what to make), engine (left out: the computer owner's default AI for the kind), model, models ({ engine: model }: with no engine named, the model for whichever engine takes it), tools
+   * (["web"], ["image"] to create pictures), images ([{ data: base64 or Buffer, mediaType }]), input (Claude content
+   * blocks, instead of images), label, maxTurns, computer (one computer's id only) }.
    */
   async submit(job) {
     if (!job?.user) throw new Error("submit: user is required");
     const images = (job.images || []).map((img) => ({ type: img.mediaType === "application/pdf" ? "document" : "image", source: { type: "base64", media_type: img.mediaType || "image/png", data: Buffer.isBuffer(img.data) ? img.data.toString("base64") : String(img.data) } }));
     const input = [...(job.input || []), ...images];
     return this.store.addJob({
-      user: String(job.user), connection: job.computer ?? null, engine: job.engine || "", model: job.model || "", system: job.system || "", prompt: job.prompt || "",
-      tools: job.tools || [], maxTurns: job.maxTurns || 0, label: String(job.label || "").slice(0, 120), input: input.length ? input : null,
+      user: String(job.user), connection: job.computer ?? null, engine: job.engine || "", model: job.model || "", models: job.models && typeof job.models === "object" ? job.models : null, system: job.system || "", prompt: job.prompt || "",
+      tools: toolsOf(job), maxTurns: job.maxTurns || 0, label: String(job.label || "").slice(0, 120), input: input.length ? input : null,
       status: "queued", output: "", images: [], sources: [], usage: {}, error: "", createdAt: now(), claimedBy: null,
     });
   }
@@ -278,28 +411,74 @@ export class AiWorker {
   async cancel(id) { for (const s of ["queued", "running"]) if (await this.store.updateJob(id, { status: "cancelled", finishedAt: now() }, s)) return true; return false; }
 
   /**
-   * Queues a job and waits for the answer. Resolves { output, images, sources, engine, model, usage }; rejects with
-   * an AiWorkerError: "no_worker" when no computer took it within `wait` ms (use your API instead), "failed",
-   * "limited", "timeout". onProgress(textSoFar) is called as the answer is written.
+   * Follows a queued job: yields { type: "text", text (new since the last), output (so far) } as it is written and
+   * { type: "waiting", status } otherwise, then { type: "done", ...result } once. Throws an AiWorkerError: "no_worker"
+   * when no computer took it within `wait` ms (and keepWaiting(job) did not say to go on, up to maxWait), "failed",
+   * "limited", "timeout" (runTimeout after a computer took it, or timeout in all), "cancelled" (signal, or cancel()).
+   * Stopping early (break, an error, the signal) cancels the job, so no computer keeps working on it.
    */
-  async run(job, { wait = 30_000, timeout = 20 * MIN, every = 400, onProgress } = {}) {
-    const id = await this.submit(job);
+  async *follow(id, { wait = 30_000, maxWait = wait, keepWaiting, timeout = 20 * MIN, runTimeout = timeout, every = 400, signal } = {}) {
     const started = now();
     let shown = "";
-    for (;;) {
-      await new Promise((r) => setTimeout(r, every));
-      const j = await this.store.job(id);
-      if (!j) throw new AiWorkerError("failed", "job disappeared");
-      if (j.status === "queued" && now() - started > wait && (await this.store.updateJob(id, { status: "expired", finishedAt: now() }, "queued"))) throw new AiWorkerError("no_worker", "no computer took the job", j);
-      if (j.status === "running") {
-        if (onProgress && j.output && j.output !== shown) { shown = j.output; onProgress(shown); }
-        if (now() - (j.beatAt || j.claimedAt) > this.heartbeatMs && (await this.store.updateJob(id, { status: "failed", error: "the computer stopped answering", finishedAt: now() }, "running"))) throw new AiWorkerError("failed", "the computer stopped answering", j);
+    let finished = false;
+    try {
+      for (;;) {
+        if (signal?.aborted) throw new AiWorkerError("cancelled", "cancelled");
+        const j = await this.store.job(id);
+        if (!j) throw new AiWorkerError("failed", "job disappeared");
+        if (j.status === "running" && j.output && j.output !== shown) {
+          const text = j.output.startsWith(shown) ? j.output.slice(shown.length) : j.output;
+          shown = j.output;
+          yield { type: "text", text, output: shown };
+        } else if (j.status === "queued" || j.status === "running") yield { type: "waiting", status: j.status };
+        if (j.status === "done") {
+          if (j.output && j.output !== shown) yield { type: "text", text: j.output.startsWith(shown) ? j.output.slice(shown.length) : j.output, output: j.output };
+          finished = true;
+          // The pictures are handed over once; the job keeps no copy of them.
+          if (j.images?.length) await this.store.updateJob(id, { images: [] }, "done");
+          yield { type: "done", id, output: j.output, images: j.images || [], sources: j.sources || [], engine: j.engine, model: j.model, usage: j.usage || {} };
+          return;
+        }
+        if (j.status === "failed") { finished = true; throw new AiWorkerError(j.limited ? "limited" : "failed", j.error || "failed", j); }
+        if (j.status === "cancelled" || j.status === "expired") { finished = true; throw new AiWorkerError(j.status === "expired" ? "no_worker" : "cancelled", j.error || j.status, j); }
+        const waited = now() - started;
+        if (j.status === "queued" && waited > wait && (waited > maxWait || !keepWaiting || !(await keepWaiting(j)))) {
+          if (await this.store.updateJob(id, { status: "expired", error: "no computer took the job", finishedAt: now() }, "queued")) { finished = true; throw new AiWorkerError("no_worker", "no computer took the job", j); }
+          continue; // a computer took it just now
+        }
+        if (j.status === "running") {
+          if (now() - (j.beatAt || j.claimedAt) > this.heartbeatMs && (await this.store.updateJob(id, { status: "failed", error: "the computer stopped answering", finishedAt: now() }, "running"))) { finished = true; throw new AiWorkerError("failed", "the computer stopped answering", j); }
+          if (j.claimedAt && now() - j.claimedAt > runTimeout) throw new AiWorkerError("timeout", "took too long", j);
+        }
+        if (waited > timeout) throw new AiWorkerError("timeout", "took too long", j);
+        await sleep(every, signal);
       }
-      if (j.status === "done") return { id, output: j.output, images: j.images || [], sources: j.sources || [], engine: j.engine, model: j.model, usage: j.usage || {} };
-      if (j.status === "failed") throw new AiWorkerError(j.limited ? "limited" : "failed", j.error || "failed", j);
-      if (j.status === "cancelled") throw new AiWorkerError("cancelled", "cancelled", j);
-      if (now() - started > timeout) { await this.cancel(id); throw new AiWorkerError("timeout", "took too long", j); }
+    } finally {
+      if (!finished) await this.cancel(id).catch(() => undefined);
     }
+  }
+
+  /** Queues a job and follows it (see follow()): for an answer to show as it is written. */
+  async *stream(job, options = {}) {
+    const id = await this.submit(job);
+    yield* this.follow(id, options);
+  }
+
+  /**
+   * Queues a job and waits for the answer. Resolves { id, output, images, sources, engine, model, usage }; rejects
+   * as follow() does. onProgress(textSoFar) is called as the answer is written.
+   */
+  async run(job, { onProgress, ...options } = {}) {
+    for await (const event of this.stream(job, options)) {
+      if (event.type === "text" && onProgress) onProgress(event.output);
+      if (event.type === "done") { const { type: _t, ...result } = event; return result; }
+    }
+    throw new AiWorkerError("failed", "no answer");
+  }
+
+  /** Removes jobs (with their prompts and answers) older than `days`, when the store can (store.prune). */
+  async prune({ days = 14 } = {}) {
+    if (typeof this.store.prune === "function") await this.store.prune(now() - days * 24 * 60 * MIN);
   }
 
   /* --- adapters --- */

@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { call } from "./client.mjs";
-import { addConnection, autoConnects, concurrencyOf, enginesOf, modelsOf, readConfig, removeConnection, setSettings, updateConnection } from "./config.mjs";
+import { addConnection, autoConnects, concurrencyOf, defaultsOf, enginesOf, readConfig, removeConnection, setSettings, updateConnection } from "./config.mjs";
 import { busy, checkLatest, installOrUpdate, latestOf, newer } from "./engine-admin.mjs";
 import { command, withoutKeys } from "./engines/common.mjs";
 import { ENGINES } from "./engines/index.mjs";
@@ -89,9 +89,9 @@ export function stateOf() {
       signedIn: e.status?.loggedIn ?? null, version: e.status?.version || "", plan: e.status?.plan || "",
       account: e.status?.account || "", warning: e.status?.warning || "", login: ENGINES[e.id]?.LOGIN !== null,
       latest: latestOf(e.id), outdated: Boolean(e.bin && latestOf(e.id) && newer(latestOf(e.id), e.status?.version)), busy: busy.get(e.id) || "",
-      models: { text: modelsOf(config)[e.id]?.text || "", image: modelsOf(config)[e.id]?.image || "" },
       choices: e.choices || [],
     })),
+    defaults: defaultsOf(config),
     apps: config.connections.map((c) => {
       const seen = hub.apps.get(c.url);
       return {
@@ -206,14 +206,13 @@ async function act(body) {
       hub.redetect();
       return say(body.value ? `ใช้ ${e.label} บนเครื่องนี้${e.bin ? "" : " (ยังไม่ได้ติดตั้ง: กด “ติดตั้ง”)"}` : `ไม่ใช้ ${e.label} บนเครื่องนี้แล้ว`);
     }
-    case "model": {
-      const e = hub.engines[body.engine];
-      if (!e) throw new Error("ไม่รู้จัก AI ตัวนี้");
-      const kind = body.kind === "image" ? "image" : "text";
-      const saved = setSettings({ model: { engine: e.id, kind, value: body.value } });
-      const name = saved.models?.[e.id]?.[kind];
-      const what = kind === "image" ? "งานรูป" : "งานข้อความ";
-      return say(name ? `${e.label}: ${what}ที่ไม่ระบุโมเดลจะใช้ ${name}` : `${e.label}: ${what}ที่ไม่ระบุโมเดลจะใช้ค่าเริ่มต้นของ AI${kind === "image" ? " (หรือโมเดลของงานข้อความ ถ้าตั้งไว้)" : ""}`);
+    case "default": {
+      const kind = ["text", "image", "video"].includes(body.kind) ? body.kind : "";
+      const engine = String(body.engine || "");
+      if (!kind || (engine && !ENGINES[engine])) throw new Error("ตั้งค่าเริ่มต้นไม่ได้: ประเภทงานหรือ AI ไม่ถูกต้อง");
+      const saved = defaultsOf(setSettings({ default: { kind, engine, model: body.model || "" } }))[kind];
+      const what = { text: "งานข้อความ", image: "งานรูป", video: "งานวิดีโอ" }[kind];
+      return say(saved.engine ? `${what}ที่แอปไม่ระบุ AI จะใช้ ${ENGINES[saved.engine].LABEL} • ${saved.model || "โมเดลเริ่มต้นของ AI"}` : `${what}ที่แอปไม่ระบุ AI จะใช้ AI ตัวแรกที่พร้อม`);
     }
     case "install-engine":
     case "update-engine": {

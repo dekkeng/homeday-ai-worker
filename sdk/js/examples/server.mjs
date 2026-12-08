@@ -22,7 +22,7 @@ createServer(async (req, res) => {
   if (pathname === "/ask" && req.method === "POST") {
     const { prompt, engine, image } = await readJson(req);
     try {
-      const result = await ai.run({ user: user.id, prompt, engine: engine || undefined, tools: image ? ["image"] : [] }, { wait: 20_000 });
+      const result = await ai.run({ user: user.id, prompt, kind: image ? "image" : "text", engine: engine || undefined }, { wait: 20_000 });
       return json(res, 200, result);
     } catch (error) {
       // error.code "no_worker": no computer is on, use your API here instead
@@ -33,7 +33,7 @@ createServer(async (req, res) => {
   res.end(`<!doctype html><meta charset="utf-8"><title>Example App</title><body style="font:15px system-ui;max-width:640px;margin:40px auto">
 <h2>Example App</h2><p>เชื่อมเครื่อง: เปิด Homeday AI Worker › เพิ่มระบบ › พิมพ์ <code>${BASE.replace(/^https?:\/\//, "")}</code></p>
 <textarea id="p" rows="4" style="width:100%">เขียนกลอนสั้นๆ เรื่องแมว</textarea>
-<p><select id="e"><option value="">AI ตัวไหนก็ได้</option><option>claude</option><option>codex</option><option>gemini</option><option>copilot</option><option>ollama</option></select>
+<p><select id="e"><option value="">ตามที่เครื่องตั้งไว้</option><option>claude</option><option>codex</option><option>gemini</option><option>copilot</option><option>ollama</option></select>
 <label><input type="checkbox" id="i"> สร้างรูป (codex)</label> <button id="b">ส่ง</button></p><pre id="o" style="white-space:pre-wrap"></pre><div id="g"></div>
 <script>b.onclick=async()=>{o.textContent="กำลังทำ…";g.innerHTML="";const r=await(await fetch("/ask",{method:"POST",body:JSON.stringify({prompt:p.value,engine:e.value,image:i.checked})})).json();
 o.textContent=r.error?"ไม่สำเร็จ: "+r.error:r.output+"\\n\\n("+r.engine+" "+r.model+")";for(const im of r.images||[]){const x=new Image();x.src="data:"+im.source.media_type+";base64,"+im.source.data;x.style.maxWidth="100%";g.append(x)}}</script>`);

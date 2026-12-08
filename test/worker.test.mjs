@@ -98,18 +98,19 @@ test("runs Claude and Codex jobs from an app and reports text, sources and searc
   assert.ok(limited.resetsAt);
 });
 
-test("a job that asks for the default model gets the one set on this computer; a named model wins", async () => {
-  setSettings({ model: { engine: "claude", kind: "text", value: "opus" } });
-  setSettings({ model: { engine: "claude", kind: "image", value: "haiku" } });
-  setSettings({ model: { engine: "codex", kind: "image", value: "gpt-6-luna" } });
+test("a job that names no AI runs on the default set for its kind; a job that names one runs on it", async () => {
+  setSettings({ default: { kind: "text", engine: "claude", model: "opus" } });
+  setSettings({ default: { kind: "image", engine: "codex", model: "gpt-6-luna" } });
   const image = { type: "image", source: { type: "base64", media_type: "image/png", data: Buffer.from("png").toString("base64") } };
   const app = await fakeApp(
     [
-      { id: 11, engine: "claude", model: "default", system: "s", prompt: "text job" },
-      { id: 12, engine: "claude", system: "s", prompt: "picture in", input: true },
+      { id: 11, engine: "", model: "", system: "s", prompt: "text job" },
+      { id: 12, system: "s", prompt: "picture in", input: true },
       { id: 13, engine: "claude", model: "sonnet", system: "s", prompt: "named" },
-      { id: 14, engine: "codex", model: "default", system: "s", prompt: "DRAW a star", tools: ["image"] },
+      { id: 14, engine: "", system: "s", prompt: "DRAW a star", tools: ["image"] },
       { id: 15, engine: "codex", model: "", system: "s", prompt: "text on codex" },
+      { id: 16, engine: "claude", system: "s", prompt: "named, no model" },
+      { id: 17, system: "s", prompt: "a video", tools: ["video"] },
     ],
     { 12: [{ type: "text", text: "รูปนี้คืออะไร" }, image] },
   );
@@ -121,10 +122,14 @@ test("a job that asks for the default model gets the one set on this computer; a
   await worker;
   app.close();
 
-  assert.equal(app.finished.get(11).model, "claude-opus-test");
-  assert.equal(app.finished.get(12).model, "claude-haiku-test");
-  assert.equal(app.finished.get(13).model, "claude-sonnet-test");
-  assert.match(app.finished.get(14).output || app.finished.get(14).error, /model=gpt-6-luna|สร้างรูปแล้ว/);
-  assert.equal(app.finished.get(14).model, "gpt-6-luna");
+  const poll = app.calls.find((c) => c.action === "poll");
+  assert.deepEqual(poll.info.defaults, { text: "claude", image: "codex" });
+  const got = (id) => `${app.finished.get(id).engine}|${app.finished.get(id).model}`;
+  assert.equal(got(11), "claude|claude-opus-test");
+  assert.equal(got(12), "claude|claude-opus-test"); // reading a picture is a text job
+  assert.equal(got(13), "claude|claude-sonnet-test");
+  assert.equal(got(14), "codex|gpt-6-luna");
   assert.match(app.finished.get(15).output, /model=default/);
+  assert.equal(got(16), "claude|claude-sonnet-test"); // the AI's own default
+  assert.match(app.finished.get(17).error, /ทำวิดีโอไม่ได้/);
 });

@@ -89,8 +89,8 @@ try {
   if (e instanceof AiWorkerError && e.code === "no_worker") { /* ไม่มีเครื่องรับงาน: ใช้ API ของคุณแทน */ }
 }
 
-// สร้างรูป (ใช้ Codex กับแพ็กเกจ ChatGPT)
-const pic = await ai.run({ user: user.id, prompt: "ภาพแมวส้มนอนบนโซฟา สไตล์สีน้ำ", tools: ["image"] }, { wait: 30_000, timeout: 5 * 60_000 });
+// สร้างรูป: เครื่องจะใช้ AI ที่ตั้งไว้สำหรับงานรูป (เช่น Codex กับแพ็กเกจ ChatGPT)
+const pic = await ai.run({ user: user.id, prompt: "ภาพแมวส้มนอนบนโซฟา สไตล์สีน้ำ", kind: "image" }, { wait: 30_000, timeout: 5 * 60_000 });
 const png = Buffer.from(pic.images[0].source.data, "base64");
 ```
 
@@ -102,6 +102,31 @@ API อื่นๆ:
 - `computers(user)` คืนรายการเครื่องของผู้ใช้ และบอกว่าเครื่องไหนออนไลน์
 - `revoke(user, id)` ยกเลิกเครื่อง
 - `createKey(user, { endpoint })` สร้างคีย์ `hdw1.…`
+- `ready(user, job)` คืนเครื่องที่จะรับงานนี้ได้ตอนนี้ (เปิดอยู่ ไม่ติดโควตา มี AI ที่ทำงานนั้นได้) หรือ `null` ใช้เช็กก่อนส่งงาน จะได้ไม่ต้องรอเปล่า
+- `prune({ days: 14 })` ลบงานเก่า (store ต้องมี `prune`)
+
+**แสดงคำตอบทีละส่วน** (เช่น ส่งต่อเป็น SSE ให้เบราว์เซอร์):
+
+```js
+for await (const e of ai.stream({ user: user.id, prompt, models: { claude: "opus" } }, { wait: 60_000, signal: req.signal })) {
+  if (e.type === "text") send(e.text);           // ข้อความที่เพิ่งเขียนเพิ่ม
+  if (e.type === "done") console.log(e.engine, e.model);
+}
+// หยุดกลางทาง (break, error หรือ signal) = ยกเลิกงาน เครื่องจะได้คำสั่งหยุดในรอบถัดไป
+```
+
+ตัวเลือกการรอของ `run()` / `stream()`:
+- `wait`: รอให้เครื่องรับงานได้นานเท่าไร
+- `keepWaiting(job)` และ `maxWait`: รอต่อถ้าเครื่องยังเปิดอยู่แต่งานเต็ม (เช่น งานสร้างภาพที่ต่อคิวกัน)
+- `runTimeout`: เวลาสูงสุดหลังเครื่องรับงาน
+- `timeout`: เวลาสูงสุดทั้งหมด
+- `signal`: สั่งยกเลิก
+
+**ระบบที่มีหน้าและฐานข้อมูลของตัวเองอยู่แล้ว**
+- `new AiWorker({ hashToken })` ให้ใช้วิธี hash token แบบเดิมของคุณได้ เครื่องที่เชื่อมไว้แล้วไม่ต้องเชื่อมใหม่
+- `parseLinkRequest(query)` + `allowLink({ user, request })` ใช้ทำหน้าอนุญาตเองแทน `linkPage()` ได้ (คืนที่อยู่ที่ต้อง redirect กลับไปหา worker)
+- งานที่ไม่ระบุ `engine` ใส่ `models: { claude: "opus", ollama: "gemma3" }` ได้ เครื่องจะใช้โมเดลตาม AI ที่รับงานนั้น
+- worker รุ่นเก่าที่ไม่ส่ง `info.engines` จะนับว่ามี Claude Code
 
 ดูชนิดข้อมูลทั้งหมดใน [`js/index.d.ts`](js/index.d.ts) และตัวอย่างที่รันได้ใน [`js/examples/server.mjs`](js/examples/server.mjs)
 
@@ -193,7 +218,7 @@ except AiWorkerError as e:
     if e.code == "no_worker":
         ...  # ใช้ API ของคุณแทน
 
-pic = ai.run(user.id, "โลโก้ร้านกาแฟ มินิมอล", tools=["image"], timeout=300)
+pic = ai.run(user.id, "โลโก้ร้านกาแฟ มินิมอล", kind="image", timeout=300)
 png = base64.b64decode(pic["images"][0]["source"]["data"])
 ```
 
@@ -277,8 +302,9 @@ try {
 |---|---|
 | `user` | id ผู้ใช้ของเว็บคุณ งานจะไปที่เครื่องที่ผู้ใช้คนนี้อนุญาตไว้เท่านั้น |
 | `prompt`, `system` | ข้อความที่สั่ง และคำสั่งระบบ |
-| `engine` | `claude`, `codex`, `gemini`, `copilot`, `ollama` ถ้าไม่ใส่ จะเลือกตัวแรกที่เครื่องมีและทำงานนั้นได้ |
-| `model` | เช่น `sonnet` / `opus` (claude), `gemini-2.5-pro` (gemini), `gemma3` (ollama) ไม่ใส่หรือ `default` = โมเดลที่เจ้าของเครื่องตั้งไว้ (แยกงานข้อความ / งานรูป) ถ้าไม่ได้ตั้ง = ค่าเริ่มต้นของ AI ตัวนั้น ผลลัพธ์บอกว่าใช้โมเดลไหน |
+| `kind` | ประเภทงาน: `text` (ค่าเริ่มต้น), `image` (สร้างรูป) หรือ `video` (สร้างวิดีโอ) |
+| `engine` | `claude`, `codex`, `gemini`, `copilot`, `ollama` ถ้าไม่ใส่ จะใช้ AI ที่เจ้าของเครื่องตั้งไว้สำหรับงานประเภทนั้น (ถ้าไม่ได้ตั้ง = ตัวแรกที่พร้อม) |
+| `model` | ใส่คู่กับ `engine` เช่น `opus` (claude), `gemini-2.5-pro` (gemini), `gemma3` (ollama) ไม่ใส่ = โมเดลเริ่มต้นของ AI ตัวนั้น ถ้าไม่ใส่ `engine` ก็ไม่ต้องใส่ ผลลัพธ์บอกว่าใช้ AI และโมเดลไหน |
 | `tools` | `["web"]` = ค้นเว็บได้, `["image"]` = สร้างรูปได้ (codex) |
 | `images` | รูป / PDF ให้ AI อ่าน |
 | `computer` | ส่งไปที่เครื่องนี้เครื่องเดียว (id จาก `computers()`) |

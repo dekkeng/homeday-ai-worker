@@ -13,7 +13,7 @@ main{max-width:980px;margin:0 auto;padding:20px 18px 60px;display:grid;gap:16px}
 .card h2{font-size:15px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
 .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.grow{flex:1;min-width:0}
 .item{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.item:first-of-type{border-top:0}
-.models{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}.models select{padding:4px 8px;font-size:12px;max-width:220px}
+#defaults{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}#defaults select{padding:6px 8px;font-size:12.5px;max-width:320px}
 .name{font-weight:600}.muted{color:var(--muted)}.small{font-size:12.5px}.tiny{font-size:11.5px}
 .badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:2px 9px;border-radius:99px;background:#f1efe9;color:var(--muted);white-space:nowrap}
 .badge.green{background:#dcfce7;color:var(--green)}.badge.amber{background:#fef3c7;color:var(--amber)}.badge.red{background:#fee2e2;color:var(--red)}.badge.blue{background:#dbeafe;color:var(--blue)}
@@ -35,7 +35,7 @@ pre{margin:0;max-height:300px;overflow:auto;background:#1c1b19;color:#e7e3da;bor
 <div id="notice"></div>
 <section class="card"><h2>สถานะ</h2><div id="status"></div></section>
 <section class="card"><h2>AI บนเครื่องนี้ <span class="muted small">เปิดสวิตช์ตัวที่จะใช้ แล้วติดตั้งและล็อกอินบัญชีของเครื่องนี้ (แต่ละเครื่องใช้คนละบัญชีได้)</span></h2><div id="engines"></div>
-<div class="tiny muted" style="margin-top:8px">โมเดลเริ่มต้น (รายชื่อมาจาก AI แต่ละตัวในเครื่องนี้): ใช้กับงานที่ระบบส่งมาโดยไม่ระบุโมเดล (หรือส่ง default) ถ้าระบบระบุโมเดลมา จะใช้ตามที่ระบบส่ง • งานรูป = งานสร้างรูป หรืองานที่แนบรูปมา (เว้นว่าง = ใช้โมเดลของงานข้อความ) • เว้นว่างทั้งคู่ = ค่าเริ่มต้นของ AI ตัวนั้น</div>
+<div id="defaults"></div>
 <div class="row" style="margin-top:10px"><button data-do="redetect">ตรวจใหม่</button><button data-do="check-engines">ตรวจเวอร์ชันใหม่</button></div></section>
 <section class="card"><h2>ระบบที่รับงาน</h2><div id="apps"></div>
 <div class="row" style="margin-top:12px"><input type="text" id="addv" class="grow" placeholder="เพิ่มระบบ: ที่อยู่ เช่น app.example.com หรือวางคีย์ hdw1.…"><button class="primary" id="addb">เพิ่ม</button></div>
@@ -57,7 +57,7 @@ async function act(body) {
   busy = false; draw();
 }
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-do]"); if (!b) return; const d = { ...b.dataset }; if (d.confirm && !confirm(d.confirm)) return; delete d.confirm; act(d); });
-document.addEventListener("change", (e) => { const t = e.target; if (t.dataset.enable) act({ do: "enable", url: t.dataset.enable, value: t.checked }); if (t.dataset.engineOn) act({ do: "engine", engine: t.dataset.engineOn, value: t.checked }); if (t.dataset.model) { let v = t.value; if (v === "__other") { v = prompt("ชื่อโมเดล", t.dataset.was || ""); if (v === null) { t.value = t.dataset.was; return; } } t.blur(); act({ do: "model", engine: t.dataset.model, kind: t.dataset.kind, value: v.trim() }); } if (t.id === "conc") act({ do: "concurrency", value: t.value }); if (t.id === "auto") act({ do: "autostart", value: t.checked }); if (t.id === "autoup") act({ do: "autoupdate", value: t.checked }); if (t.id === "autoconn") act({ do: "autoconnect", value: t.checked }); });
+document.addEventListener("change", (e) => { const t = e.target; if (t.dataset.enable) act({ do: "enable", url: t.dataset.enable, value: t.checked }); if (t.dataset.engineOn) act({ do: "engine", engine: t.dataset.engineOn, value: t.checked }); if (t.dataset.default) { const [engine, ...rest] = t.value.split("|"); let model = rest.join("|"); if (model === "__other") { const typed = prompt("ชื่อโมเดลของ " + engine, ""); if (typed === null) { t.value = t.dataset.was; return; } model = typed.trim(); } t.blur(); act({ do: "default", kind: t.dataset.default, engine, model }); } if (t.id === "conc") act({ do: "concurrency", value: t.value }); if (t.id === "auto") act({ do: "autostart", value: t.checked }); if (t.id === "autoup") act({ do: "autoupdate", value: t.checked }); if (t.id === "autoconn") act({ do: "autoconnect", value: t.checked }); });
 const updateLine = (u) => u.status === "checking" ? "กำลังตรวจ…" : u.status === "waiting" ? "จะอัปเดตเป็น v" + esc(u.latest) + " เมื่องานที่ทำอยู่เสร็จ (ระหว่างนี้ไม่รับงานใหม่)"
   : u.status === "installing" ? "กำลังอัปเดตเป็น v" + esc(u.latest) + "…" : u.status === "restarting" ? "อัปเดตแล้ว กำลังเปิดใหม่…"
   : u.status === "available" ? "มีเวอร์ชันใหม่ v" + esc(u.latest) : u.status === "dev" ? "มี v" + esc(u.latest) + " (โฟลเดอร์นี้เป็น git checkout: ใช้ git pull)"
@@ -80,21 +80,33 @@ function draw() {
   $("status").innerHTML = '<div class="big">' + (S.paused ? "หยุดรับงานชั่วคราว: งานไปใช้ API" : !ready.length ? "ยังไม่มี AI ที่ล็อกอินไว้" : S.running.length ? "กำลังทำ " + S.running.length + " งาน" : live.length ? "พร้อมรับงานจาก " + live.map((a) => a.name).join(", ") : "ยังไม่ได้เชื่อมกับระบบไหน") + "</div>"
     + '<div class="muted small">' + (ready.length ? "ใช้ " + ready.map((e) => e.label + (e.account ? " (" + esc(e.account) + ")" : "")).join(" • ") : "เลือก ติดตั้ง และล็อกอิน AI ที่จะใช้ด้านล่าง") + "</div>";
   const caps = (e) => (e.can.includes("web") ? "ค้นเว็บ • " : "") + (e.can.includes("input") ? "อ่านรูป/PDF" : "") + (e.can.includes("image") ? " • สร้างรูป" : "");
-  const modelBox = (e, kind) => { const now = e.models[kind]; const list = now && !e.choices.includes(now) ? [now, ...e.choices] : e.choices;
-    return '<select data-model="' + e.id + '" data-kind="' + kind + '" data-was="' + esc(now) + '" title="' + (kind === "image" ? "งานสร้างรูป หรืองานที่แนบรูปมา" : "งานทั่วไป") + '"><option value="">' + (kind === "image" ? "เหมือนงานข้อความ" : "ค่าเริ่มต้นของ AI") + "</option>"
-      + list.map((m) => '<option value="' + esc(m) + '"' + (m === now ? " selected" : "") + ">" + esc(m) + "</option>").join("") + '<option value="__other">อื่นๆ (พิมพ์ชื่อเอง)…</option></select>'; };
-  const models = (e) => !e.on || !e.installed ? "" : '<div class="models tiny muted">โมเดลเริ่มต้น: งานข้อความ ' + modelBox(e, "text") + " งานรูป " + modelBox(e, "image") + "</div>";
-  if (!document.activeElement?.dataset?.model) $("engines").innerHTML = S.engines.map((e) => '<div class="item">'
+  $("engines").innerHTML = S.engines.map((e) => '<div class="item">'
     + '<label class="switch" title="ใช้ AI ตัวนี้บนเครื่องนี้"><input type="checkbox" data-engine-on="' + e.id + '"' + (e.on ? " checked" : "") + "><span></span></label>"
     + '<div class="grow"><div class="name">' + esc(e.label) + ' <span class="muted small">' + esc(e.about) + "</span></div>"
     + '<div class="small muted">' + (e.busy ? (e.busy === "installing" ? "กำลังติดตั้ง…" : "กำลังอัปเดต…") : !e.installed ? "ยังไม่ได้ติดตั้ง" : "v" + esc(e.version) + (e.outdated ? ' <span style="color:var(--amber)">• มี v' + esc(e.latest) + "</span>" : "") + (e.plan ? " • " + esc(e.plan) : "") + (e.account ? " • " + esc(e.account) : "") + (e.signedIn === false ? " • ยังไม่ได้ล็อกอิน" : ""))
     + ' <span class="tiny">(' + caps(e) + ")</span></div>"
-    + (e.warning && e.on ? '<div class="small" style="color:var(--red)">' + esc(e.warning) + "</div>" : "") + models(e) + "</div>"
+    + (e.warning && e.on ? '<div class="small" style="color:var(--red)">' + esc(e.warning) + "</div>" : "") + "</div>"
     + (!e.on ? '<span class="badge">ไม่ใช้</span>' : e.ready ? '<span class="badge green">พร้อม</span>' : '<span class="badge">ไม่พร้อม</span>')
     + (!e.installed ? '<button class="primary" data-do="install-engine" data-engine="' + e.id + '"' + (e.busy ? " disabled" : "") + ">ติดตั้ง</button>"
       : (e.login ? '<button ' + (e.signedIn === false && e.on ? 'class="primary"' : "") + ' data-do="login" data-engine="' + e.id + '">' + (e.signedIn === false ? "ล็อกอิน" : "เปลี่ยนบัญชี") + "</button>" : "")
         + '<button ' + (e.outdated ? 'class="primary"' : "") + ' data-do="update-engine" data-engine="' + e.id + '"' + (e.busy ? " disabled" : "") + ' title="อัปเดตเป็นเวอร์ชันล่าสุด">อัปเดต</button>')
     + "</div>").join("");
+  const defaultBox = (kind) => {
+    const now = S.defaults[kind], val = now.engine ? now.engine + "|" + now.model : "";
+    const able = S.engines.filter((e) => e.on && e.installed && (kind === "text" || e.can.includes(kind)));
+    if (!able.length && !now.engine) return '<select disabled><option>' + (kind === "text" ? "ยังไม่มี AI ที่พร้อม" : "ยังไม่มี AI ในเครื่องนี้ที่" + (kind === "image" ? "สร้างรูป" : "ทำวิดีโอ") + "ได้") + "</option></select>";
+    let found = val === "", html = '<select data-default="' + kind + '" data-was="' + esc(val) + '"><option value="">อัตโนมัติ (AI ตัวแรกที่พร้อม)</option>';
+    for (const e of able) {
+      const list = now.engine === e.id && now.model && !e.choices.includes(now.model) ? [now.model, ...e.choices] : e.choices;
+      html += '<optgroup label="' + esc(e.label + (e.ready ? "" : " (ยังไม่พร้อม)")) + '">' + ["", ...list].map((m) => { const v = e.id + "|" + m; if (v === val) found = true; return '<option value="' + esc(v) + '"' + (v === val ? " selected" : "") + ">" + esc(e.label.split(" (")[0] + " • " + (m || "โมเดลเริ่มต้น")) + "</option>"; }).join("")
+        + '<option value="' + e.id + '|__other">' + esc(e.label.split(" (")[0]) + ' • พิมพ์ชื่อโมเดลเอง…</option></optgroup>';
+    }
+    if (!found) html += '<option value="' + esc(val) + '" selected>' + esc(now.engine + " • " + (now.model || "โมเดลเริ่มต้น")) + " (ปิดอยู่หรือไม่ได้ติดตั้ง)</option>";
+    return html + "</select>";
+  };
+  if (!document.activeElement?.dataset?.default) $("defaults").innerHTML = '<div class="name">เมื่อแอปไม่ระบุ AI <span class="muted small">ตั้งรวมทั้งเครื่อง</span></div>'
+    + '<div class="tiny muted">แอปบอกแค่ประเภทงาน ก็จะใช้ AI และโมเดลที่ตั้งไว้ตรงนี้ • ถ้าแอประบุ AI มาเอง จะใช้ตามแอป (พร้อมโมเดลที่แอปส่ง ไม่ส่ง = โมเดลเริ่มต้นของ AI ตัวนั้น) • AI ที่ตั้งไว้ทำงานนั้นไม่ได้ตอนนี้ จะใช้ AI ตัวแรกที่พร้อมแทน</div>'
+    + [["text", "งานข้อความ", "ตอบ เขียน สรุป ค้นเว็บ อ่านรูป/PDF"], ["image", "งานรูป", "สร้างรูป"], ["video", "งานวิดีโอ", "สร้างวิดีโอ"]].map(([k, name, about]) => '<div class="item"><div class="grow"><div class="small"><b>' + name + '</b> <span class="muted tiny">' + about + "</span></div></div>" + defaultBox(k) + "</div>").join("");
   $("apps").innerHTML = S.apps.length ? S.apps.map((a) => '<div class="item">'
     + '<label class="switch" title="' + (a.connected ? "เปิด/ปิดรับงานจากระบบนี้" : "เปิด = เชื่อมต่อเองตอนเปิด worker") + '"><input type="checkbox" data-enable="' + esc(a.url) + '"' + (a.enabled ? " checked" : "") + "><span></span></label>"
     + '<div class="grow"><div class="name">' + esc(a.name) + ' <span class="muted small">' + esc(a.host) + "</span></div>"

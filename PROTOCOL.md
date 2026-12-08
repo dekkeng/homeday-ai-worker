@@ -57,13 +57,19 @@ One URL per app, by convention `https://<app>/api/ai-worker`. Apart from the `GE
   "info": { "name": "OFFICE-PC", "worker": "1.0.0", "protocol": 1, "engines": "claude,codex",
             "claude": "2.1.337", "codex": "0.99.0", "plan": "claude:max codex:ChatGPT",
             "can": { "claude": "web,input", "codex": "web,input,image" }, "models": { "ollama": "gemma3:latest,qwen2.5:3b" },
+            "defaults": { "text": "claude", "image": "codex" },
             "concurrency": 2, "os": "win32" } }
 ```
 
 The app marks the computer as seen, keeps `running` jobs alive (heartbeat), and hands at most `free` queued jobs of
 the computer's owner whose `engine` is in `info.engines` and can do what the job asks (`info.can`: `web` = web
-search, `input` = pictures/PDFs in, `image` = pictures out). A job that names no engine gets the first one that can.
+search, `input` = pictures/PDFs in, `image` = pictures out, `video` = videos out).
 `info.<engine>` is that engine's version; `info.models` lists local models where there is a choice (Ollama).
+
+A job that names no engine (and no model): when `info.defaults` is there (worker 1.2.2+, even `{}`), the app hands it
+with `engine: ""` if any of the computer's engines can do it, and the worker runs it on the AI and model its owner set
+for the job's kind (text, image or video), else on its first ready engine that can; `finish.engine` / `finish.model`
+say which ran. `info.defaults` shows the AI set per kind. An older worker gets the first engine that can, named.
 
 ```json
 { "status": "active", "limitedUntil": null,
@@ -75,11 +81,11 @@ search, `input` = pictures/PDFs in, `image` = pictures out). A job that names no
 | job field  | meaning |
 |------------|---------|
 | `id`       | integer, unique within the app |
-| `engine`   | `claude` (Claude Code, the default), `codex` (Codex CLI, ChatGPT plan), `gemini` (Gemini CLI, Google account), `copilot` (GitHub Copilot CLI), `ollama` (local models) |
-| `model`    | for claude: `sonnet` / `opus` / `haiku` or a full id; for the others: a model id, or `default` / empty for the default model the computer's owner set for that engine (one for picture jobs, i.e. jobs that make or send pictures, and one for the rest), else the engine's own default (claude: sonnet; ollama: the first model pulled). `finish.model` says which model ran |
+| `engine`   | `claude` (Claude Code), `codex` (Codex CLI, ChatGPT plan), `gemini` (Gemini CLI, Google account), `copilot` (GitHub Copilot CLI), `ollama` (local models); empty = the worker picks (see above) |
+| `model`    | a model id for `engine` (claude: `sonnet` / `opus` / `haiku` or a full id); empty or `default` = that engine's own default (claude: sonnet; ollama: the first model pulled). With no `engine`, the worker's default for the kind brings its model |
 | `system`   | system instructions |
 | `prompt`   | the user message text |
-| `tools`    | `"web"` = may search the web and open pages; `"image"` = may create pictures (codex). Nothing else exists: the worker never lets a model read files or run commands |
+| `tools`    | `"web"` = may search the web and open pages; `"image"` = an image job, may create pictures (codex); `"video"` = a video job (no engine makes videos yet). No `image` / `video` = a text job. Nothing else exists: the worker never lets a model read files or run commands |
 | `maxTurns` | optional cap on model turns |
 | `input`    | `true` = the job has pictures/PDFs: fetch them with `input` |
 

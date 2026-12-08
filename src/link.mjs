@@ -14,10 +14,10 @@ import { host, log } from "./log.mjs";
 
 const LINK_WAIT_MS = 10 * 60_000;
 
-/** "my.homeday.co.th", "https://x.co" or a full endpoint → the endpoint URL. */
+/** "app.example.com", "https://x.co" or a full endpoint → the endpoint URL. */
 export function endpointOf(address) {
   let text = String(address || "").trim();
-  if (!text) throw new Error("ใส่ที่อยู่ของระบบ เช่น my.homeday.co.th");
+  if (!text) throw new Error("ใส่ที่อยู่ของระบบ เช่น app.example.com");
   if (!/^https?:\/\//i.test(text)) text = `${/^(localhost|127\.0\.0\.1)(:|\/|$)/.test(text) ? "http" : "https"}://${text}`;
   const url = new URL(text);
   if (url.protocol === "http:" && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname)) throw new Error("ระบบต้องใช้ https");

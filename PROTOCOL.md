@@ -1,13 +1,13 @@
 # Homeday AI Worker protocol, version 1
 
-How an app (Content OS, My Homeday, or any new one) hands AI work to staff computers that run
-`homeday-ai-worker`. The worker only makes outgoing HTTPS requests, so no port is opened on the computer.
+How a web app hands AI work to its users' computers that run `homeday-ai-worker`. The SDKs in [sdk/](sdk/README.md)
+(JavaScript, Python, PHP) implement the app's side; this is what they do, for writing one in another language. The worker only makes outgoing HTTPS requests, so no port is opened on the computer.
 The app never reaches the computer; it waits on its own queue and falls back to its API when no worker answers.
 
 ## Connecting
 
-A computer gets a token for one app and one staff member in either of two ways. The app makes the token
-(`hdw_` + 32 random bytes, base64url), stores **only its SHA-256 hash** on a row tied to that staff member, and
+A computer gets a token for one app and one user in either of two ways. The app makes the token
+(`hdw_` + 32 random bytes, base64url), stores **only its SHA-256 hash** on a row tied to that user, and
 hands it to the worker once.
 
 ### Linking from the browser (the usual way)
@@ -15,7 +15,7 @@ hands it to the worker once.
 Like a desktop app signing in with OAuth (loopback redirect + PKCE, RFC 8252 / 7636):
 
 1. `GET <endpoint>` (no token) answers who the app is and where its "allow this computer" page is:
-   `{"protocol": 1, "name": "My Homeday", "link": "https://<app>/ai-worker/link"}`. The page must be on the same
+   `{"protocol": 1, "name": "My App", "link": "https://<app>/ai-worker/link"}`. The page must be on the same
    origin as the endpoint.
 2. The worker makes `verifier` (32 random bytes, base64url), `challenge = base64url(sha256(verifier))` and a random
    `state`, listens on `http://127.0.0.1:<random port>/callback`, and opens in the browser:
@@ -30,7 +30,7 @@ Like a desktop app signing in with OAuth (loopback redirect + PKCE, RFC 8252 / 7
 
 ### A key (no browser on that computer)
 
-The staff member creates a key in the app's **Homeday AI Worker** menu, shown once:
+The user creates a key in the app (shown once):
 
 ```
 hdw1.<base64url of {"u": "<endpoint URL>", "t": "<token>", "n": "<app name>"}>
@@ -42,8 +42,8 @@ it with one `poll` (free 0) and saves it.
 Apart from `GET` and `link`, every request carries `Authorization: Bearer <token>`. An unknown or revoked token
 gets `401`. Revoking the row in the app stops the computer at its next poll.
 
-**A Claude or ChatGPT plan belongs to one person.** An app must hand a staff member's work only to that staff
-member's own computers, never one person's computer to everyone.
+**An AI plan belongs to one person.** An app must hand a user's work only to that user's own computers, never one
+person's computer to everyone.
 
 ## Endpoint
 
@@ -55,11 +55,15 @@ One URL per app, by convention `https://<app>/api/ai-worker`. Apart from the `GE
 ```json
 { "action": "poll", "free": 2, "running": [41, 42],
   "info": { "name": "OFFICE-PC", "worker": "1.0.0", "protocol": 1, "engines": "claude,codex",
-            "claude": "2.1.337", "codex": "0.99.0", "plan": "claude:max codex:ChatGPT", "concurrency": 2, "os": "win32" } }
+            "claude": "2.1.337", "codex": "0.99.0", "plan": "claude:max codex:ChatGPT",
+            "can": { "claude": "web,input", "codex": "web,input,image" }, "models": { "ollama": "gemma3:latest,qwen2.5:3b" },
+            "concurrency": 2, "os": "win32" } }
 ```
 
 The app marks the computer as seen, keeps `running` jobs alive (heartbeat), and hands at most `free` queued jobs of
-the computer's owner whose `engine` is in `info.engines`.
+the computer's owner whose `engine` is in `info.engines` and can do what the job asks (`info.can`: `web` = web
+search, `input` = pictures/PDFs in, `image` = pictures out). A job that names no engine gets the first one that can.
+`info.<engine>` is that engine's version; `info.models` lists local models where there is a choice (Ollama).
 
 ```json
 { "status": "active", "limitedUntil": null,
@@ -71,11 +75,11 @@ the computer's owner whose `engine` is in `info.engines`.
 | job field  | meaning |
 |------------|---------|
 | `id`       | integer, unique within the app |
-| `engine`   | `claude` (Claude Code, default) or `codex` (Codex CLI with a ChatGPT plan) |
-| `model`    | for claude: `sonnet` / `opus` / `haiku` or a full id; for codex: a model id or `default` |
+| `engine`   | `claude` (Claude Code, the default), `codex` (Codex CLI, ChatGPT plan), `gemini` (Gemini CLI, Google account), `copilot` (GitHub Copilot CLI), `ollama` (local models) |
+| `model`    | for claude: `sonnet` / `opus` / `haiku` or a full id; for the others: a model id, or `default` / empty for the default model the computer's owner set for that engine (one for picture jobs, i.e. jobs that make or send pictures, and one for the rest), else the engine's own default (claude: sonnet; ollama: the first model pulled). `finish.model` says which model ran |
 | `system`   | system instructions |
 | `prompt`   | the user message text |
-| `tools`    | `["web"]` = may search the web and open pages. Nothing else exists: the worker never lets a model read files or run commands |
+| `tools`    | `"web"` = may search the web and open pages; `"image"` = may create pictures (codex). Nothing else exists: the worker never lets a model read files or run commands |
 | `maxTurns` | optional cap on model turns |
 | `input`    | `true` = the job has pictures/PDFs: fetch them with `input` |
 
@@ -101,6 +105,9 @@ this computer. Apps should keep these in memory only and not store decrypted fil
   "usage": { "duration_ms": 81234, "searches": 6, "engine": "claude" } }
 ```
 
+`images`: the pictures the job created (`"image"` in its tools), as image content blocks
+(`{"type":"image","source":{"type":"base64","media_type":"image/png","data":...}}`): a body can be tens of MB.
+
 On failure `output` is `""` and `error` says why; `limited: true` (+ `resetsAt` ISO time when known) means the
 plan's usage limit was hit: the app should pause that computer until then and use its API meanwhile.
 
@@ -109,7 +116,7 @@ the addresses the answer cites that the worker opened successfully. An app citin
 
 ## What an app keeps
 
-- connections: id, owner (staff), name (from `info.name`), token hash, status (active/revoked), info, last seen,
+- connections: id, owner (user), name (from `info.name`), token hash, status (active/revoked), info, last seen,
   limited until.
 - requests: id, owner, connection (optional: one machine only), engine, model, system, prompt, tools, maxTurns,
   has input, status (queued → running → done/failed, or expired/cancelled), output, sources, usage, error, times.

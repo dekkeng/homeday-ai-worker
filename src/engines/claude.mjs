@@ -11,6 +11,14 @@ import { findBin, onLines, run, runSync, wantsWeb, withoutKeys } from "./common.
  */
 export const ID = "claude";
 export const LABEL = "Claude Code";
+export const PLAN = "แพ็กเกจ Claude Pro / Max";
+export const PACKAGE = "@anthropic-ai/claude-code";
+export const CAN = ["web", "input"];
+export const LOGIN = ["auth", "login", "--claudeai"];
+/** Claude Code installed by its own installer (not npm) updates itself this way. */
+export const SELF_UPDATE = ["update"];
+/** Model names to suggest in the settings (any full model id works too); a job without one runs on sonnet. */
+export const suggestModels = () => ["sonnet", "opus", "haiku"];
 
 export function find() {
   return findBin(
@@ -117,6 +125,7 @@ export function runJob(bin, job, ctx) {
         model: usedModel,
         sources: [...sources],
         searches,
+        images: [],
       });
     });
   });

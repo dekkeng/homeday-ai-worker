@@ -11,7 +11,7 @@ import { removeOpener, stopRunning, uninstall as removeService } from "./service
  * Removes Homeday AI Worker from this computer: the running worker, starting at sign-in, the status-page entry
  * (Start menu, ~/Applications, applications menu), the homeday-ai-worker command, and (unless keepData) its data
  * folder with the connection keys and the log. The folder it was unzipped to is left for its owner to delete: the
- * program runs from it. The apps keep each key until the computer is cancelled in their "เครื่องของฉัน".
+ * program runs from it. The apps keep each key until the computer is cancelled in them.
  */
 
 const NAME = "homeday-ai-worker";
@@ -82,7 +82,7 @@ export async function uninstallAll({ keepData = false, self = false, home = HOME
       + (keepData ? ` • เก็บการเชื่อมต่อไว้ที่ ${home}` : ` • ลบข้อมูลและการเชื่อมต่อ (${home})`),
   ];
   if (!keepData && existsSync(home)) lines.push(`ลบ ${home} ไม่หมด (มีไฟล์ที่ยังเปิดอยู่): ลบเองได้`);
-  if (apps.length && !keepData) lines.push(`ในระบบ (${apps.join(", ")}) ให้กดยกเลิกเครื่องนี้ในหน้า “เครื่องของฉัน” ด้วย คีย์เดิมจะได้ใช้ไม่ได้อีก`);
+  if (apps.length && !keepData) lines.push(`ในระบบ (${apps.join(", ")}) ให้ยกเลิกเครื่องนี้ด้วย คีย์เดิมจะได้ใช้ไม่ได้อีก`);
   if (!isDev(ROOT)) lines.push(`ลบโฟลเดอร์โปรแกรมได้เลย: ${ROOT}`);
   return lines;
 }

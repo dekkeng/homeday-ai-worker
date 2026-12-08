@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 /*
- * homeday-ai-worker: runs the AI requests of Homeday's apps on this computer with your own Claude / ChatGPT plan.
+ * homeday-ai-worker: runs the AI requests of web apps on this computer with your own AI plans (Claude, ChatGPT,
+ * Gemini, Copilot) or local models (Ollama).
  *
  *   homeday-ai-worker open             the status page: engines, apps, jobs, settings (starts the worker if needed)
- *   homeday-ai-worker connect <addr>   connect an app by signing in on it in the browser (e.g. my.homeday.co.th)
- *   homeday-ai-worker add <key>        connect an app with a key from its "Homeday AI Worker" menu
+ *   homeday-ai-worker connect <addr>   connect an app by signing in on it in the browser (e.g. app.example.com)
+ *   homeday-ai-worker add <key>        connect an app with a key (hdw1.…) the app made
+ *   homeday-ai-worker engines [ids]    the AIs this computer uses: claude,codex,gemini,copilot,ollama (no ids: list)
+ *   homeday-ai-worker model [ai] [text|image] [name|default]
+ *                                      the model a job gets when its app asks for the default one (no args: list)
  *   homeday-ai-worker list             the apps on this computer
  *   homeday-ai-worker remove <n>       remove one (number from list, name or address)
  *   homeday-ai-worker status           engines found, sign-in, each app's answer, auto-start
@@ -20,8 +24,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { hostname } from "node:os";
 import { call } from "../src/client.mjs";
-import { addConnection, readConfig, removeConnection, setSettings } from "../src/config.mjs";
-import { detect } from "../src/engines/index.mjs";
+import { addConnection, enginesOf, modelsOf, readConfig, removeConnection, setSettings } from "../src/config.mjs";
+import { detect, ENGINES } from "../src/engines/index.mjs";
 import { parseKey } from "../src/key.mjs";
 import { host, log, setQuiet } from "../src/log.mjs";
 import { BIN, CONFIG, LOG, PROTOCOL, ROOT, VERSION } from "../src/paths.mjs";
@@ -132,7 +136,7 @@ async function main() {
   }
   if (command === "connect") {
     const address = args.join(" ").trim();
-    if (!address) return say("ใช้: homeday-ai-worker connect <ที่อยู่ระบบ เช่น my.homeday.co.th>");
+    if (!address) return say("ใช้: homeday-ai-worker connect <ที่อยู่ระบบ เช่น app.example.com>");
     say("เปิดเบราว์เซอร์แล้ว: ล็อกอินในระบบนั้น แล้วกด “อนุญาต” (รอได้ 10 นาที)");
     const entry = await linkViaBrowser(address);
     return say(`เชื่อมกับ ${entry.name} แล้ว${entry.account ? ` (บัญชี ${entry.account})` : ""}${runningPid() ? "" : " • เริ่ม worker ด้วย homeday-ai-worker open"}`);
@@ -154,18 +158,38 @@ async function main() {
     if (!connections.length) return say("ยังไม่มีระบบ: homeday-ai-worker connect <ที่อยู่ระบบ>");
     return say(...(paused ? ["(หยุดรับงานชั่วคราวอยู่)"] : []), ...connections.map((c, i) => `${i + 1}. ${c.name} • ${c.url} • ${!c.token ? "ยังไม่ได้เชื่อม (connect)" : c.enabled ? "เชื่อมแล้ว" : "ปิดไว้"}`));
   }
+  if (command === "engines") {
+    const ids = args.join(",").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const unknown = ids.filter((id) => !ENGINES[id]);
+    if (unknown.length) return say(`ไม่รู้จัก: ${unknown.join(", ")} (มี ${Object.keys(ENGINES).join(", ")})`);
+    if (ids.length) setSettings({ engines: ids });
+    const on = enginesOf(readConfig()) || Object.keys(ENGINES);
+    return say(`AI ที่ใช้บนเครื่องนี้: ${on.map((id) => ENGINES[id]?.LABEL || id).join(", ")}`);
+  }
+  if (command === "model") {
+    const [id = "", kind = "", value] = args.map((s) => s.trim());
+    const show = () => say("โมเดลเริ่มต้น (ใช้เมื่อระบบไม่ระบุโมเดล หรือส่ง default):", ...Object.values(ENGINES).map((e) => {
+      const set = modelsOf(readConfig())[e.ID] || {};
+      return `  ${e.ID}: งานข้อความ ${set.text || "ค่าเริ่มต้นของ AI"} • งานรูป ${set.image || (set.text ? `${set.text} (เหมือนงานข้อความ)` : "ค่าเริ่มต้นของ AI")}`;
+    }));
+    if (!id) return show();
+    if (!ENGINES[id.toLowerCase()]) return say(`ไม่รู้จัก: ${id} (มี ${Object.keys(ENGINES).join(", ")})`);
+    if (!["text", "image"].includes(kind) || value === undefined) return say("ใช้: homeday-ai-worker model <ai> <text|image> <ชื่อโมเดล|default>   เช่น model claude text opus");
+    try { setSettings({ model: { engine: id.toLowerCase(), kind, value } }); } catch (error) { return say(error.message); }
+    return show();
+  }
   if (command === "remove") {
     const gone = removeConnection(args.join(" ").trim());
     return say(gone ? `เลิกเชื่อมกับ ${gone.name} แล้ว (ควรกดยกเลิกเครื่องนี้ในเมนูของระบบด้วย)` : "ไม่พบ ดูหมายเลขจาก homeday-ai-worker list");
   }
   if (command === "status") {
     setQuiet(true);
-    const engines = detect();
+    const engines = detect(enginesOf(readConfig()));
     const pid = (await holder())?.pid || 0;
     const auto = installed();
     say(`Homeday AI Worker ${VERSION} • ${pid ? `ทำงานอยู่ (pid ${pid})` : "ไม่ได้ทำงาน"}${auto === null ? "" : auto ? " • เปิดเองตอนล็อกอิน" : " • ยังไม่ได้ตั้งให้เปิดเอง (install)"}`, "");
     for (const e of Object.values(engines)) {
-      say(`${e.label}: ${!e.bin ? "ไม่ได้ติดตั้ง" : e.ready ? `พร้อม • ${e.status.version}${e.status.plan ? ` • ${e.status.plan}` : ""}` : `ยังไม่ได้ล็อกอิน (รัน ${e.status?.login || "login"})`}`);
+      say(`${e.label}: ${!e.on ? "ไม่ใช้" : !e.bin ? "ไม่ได้ติดตั้ง" : e.ready ? `พร้อม • ${e.status.version}${e.status.plan ? ` • ${e.status.plan}` : ""}` : `ยังไม่ได้ล็อกอิน (รัน ${e.status?.login || "login"})`}`);
       if (e.status?.warning) say(`  คำเตือน: ${e.status.warning}`);
     }
     const { connections, paused } = readConfig();

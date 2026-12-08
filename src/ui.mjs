@@ -5,10 +5,13 @@ import { createServer } from "node:http";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { call } from "./client.mjs";
-import { addConnection, autoConnects, concurrencyOf, readConfig, removeConnection, setSettings, updateConnection } from "./config.mjs";
+import { addConnection, autoConnects, concurrencyOf, enginesOf, modelsOf, readConfig, removeConnection, setSettings, updateConnection } from "./config.mjs";
+import { busy, checkLatest, installOrUpdate, latestOf, newer } from "./engine-admin.mjs";
 import { command, withoutKeys } from "./engines/common.mjs";
+import { ENGINES } from "./engines/index.mjs";
 import { parseKey } from "./key.mjs";
 import { discover, endpointOf, linkViaBrowser, openBrowser } from "./link.mjs";
+import { clearAllJobs, clearJob, history } from "./history.mjs";
 import { host, log, stopLogging } from "./log.mjs";
 import { HOME, LOG, PROTOCOL, VERSION, ensureHome } from "./paths.mjs";
 import { forgetService, install, installed, uninstall } from "./service.mjs";
@@ -26,7 +29,6 @@ import { PAGE } from "./ui-page.mjs";
  */
 
 export const UI_FILE = join(HOME, "ui.json");
-const ENGINE_PACKAGES = { claude: "@anthropic-ai/claude-code", codex: "@openai/codex" };
 
 /** The running worker's status page address (with the secret that opens it), or null. */
 export function uiAddress() {
@@ -83,8 +85,12 @@ export function stateOf() {
       page: updater.page, auto: autoUpdate(), dev: isDev(),
     },
     engines: Object.values(hub.engines).map((e) => ({
-      id: e.id, label: e.label, installed: Boolean(e.bin), ready: e.ready, version: e.status?.version || "", plan: e.status?.plan || "",
-      account: e.status?.account || "", warning: e.status?.warning || "",
+      id: e.id, label: e.label, about: e.plan, can: e.can, on: e.on, installed: Boolean(e.bin), ready: e.ready,
+      signedIn: e.status?.loggedIn ?? null, version: e.status?.version || "", plan: e.status?.plan || "",
+      account: e.status?.account || "", warning: e.status?.warning || "", login: ENGINES[e.id]?.LOGIN !== null,
+      latest: latestOf(e.id), outdated: Boolean(e.bin && latestOf(e.id) && newer(latestOf(e.id), e.status?.version)), busy: busy.get(e.id) || "",
+      models: { text: modelsOf(config)[e.id]?.text || "", image: modelsOf(config)[e.id]?.image || "" },
+      suggest: (() => { try { return ENGINES[e.id]?.suggestModels?.(e.status) || []; } catch { return []; } })(),
     })),
     apps: config.connections.map((c) => {
       const seen = hub.apps.get(c.url);
@@ -96,7 +102,8 @@ export function stateOf() {
       };
     }),
     running: [...hub.running.values()].filter(Boolean).map(({ kill: _kill, ...r }) => r),
-    recent: hub.recent.slice(0, 20),
+    recent: history().slice(0, 100),
+    recentTotal: history().length,
     notice: notice && Date.now() - notice.at < 15_000 ? notice : null,
     log: logTail(),
   };
@@ -183,18 +190,45 @@ async function act(body) {
     }
     case "login": {
       const e = hub.engines[body.engine];
+      const args = ENGINES[body.engine]?.LOGIN;
       if (!e?.bin) throw new Error("ยังไม่ได้ติดตั้ง");
-      const [file, args] = command(e.bin, body.engine === "claude" ? ["auth", "login", "--claudeai"] : ["login"]);
-      const manual = terminal(`Sign in ${e.label}`, file, args);
+      if (!args) throw new Error(`${e.label} ไม่ต้องล็อกอิน`);
+      const [file, argv] = command(e.bin, args);
+      const manual = terminal(`Sign in ${e.label}`, file, argv);
       return say(manual || `เปิดหน้าต่างล็อกอิน ${e.label} แล้ว ทำตามในหน้าต่างนั้น เสร็จแล้วกด “ตรวจใหม่”`);
     }
-    case "install-engine": {
-      const pkg = ENGINE_PACKAGES[body.engine];
-      if (!pkg) throw new Error("ไม่รู้จัก");
-      const manual = terminal("Install", process.platform === "win32" ? "npm.cmd" : "npm", ["install", "-g", pkg]);
-      return say(manual || "เปิดหน้าต่างติดตั้งแล้ว เสร็จแล้วกด “ล็อกอิน” และ “ตรวจใหม่”");
+    case "engine": {
+      const e = hub.engines[body.engine];
+      if (!e) throw new Error("ไม่รู้จัก AI ตัวนี้");
+      const now = new Set(enginesOf(config) || Object.keys(ENGINES));
+      if (body.value) now.add(e.id); else now.delete(e.id);
+      setSettings({ engines: Object.keys(ENGINES).filter((id) => now.has(id)) });
+      hub.redetect();
+      return say(body.value ? `ใช้ ${e.label} บนเครื่องนี้${e.bin ? "" : " (ยังไม่ได้ติดตั้ง: กด “ติดตั้ง”)"}` : `ไม่ใช้ ${e.label} บนเครื่องนี้แล้ว`);
     }
-    case "redetect": hub.redetect(); return say("ตรวจ Claude Code และ Codex ใหม่แล้ว");
+    case "model": {
+      const e = hub.engines[body.engine];
+      if (!e) throw new Error("ไม่รู้จัก AI ตัวนี้");
+      const kind = body.kind === "image" ? "image" : "text";
+      const saved = setSettings({ model: { engine: e.id, kind, value: body.value } });
+      const name = saved.models?.[e.id]?.[kind];
+      const what = kind === "image" ? "งานรูป" : "งานข้อความ";
+      return say(name ? `${e.label}: ${what}ที่ไม่ระบุโมเดลจะใช้ ${name}` : `${e.label}: ${what}ที่ไม่ระบุโมเดลจะใช้ค่าเริ่มต้นของ AI${kind === "image" ? " (หรือโมเดลของงานข้อความ ถ้าตั้งไว้)" : ""}`);
+    }
+    case "install-engine":
+    case "update-engine": {
+      const e = hub.engines[body.engine];
+      if (!e) throw new Error("ไม่รู้จัก AI ตัวนี้");
+      const bin = body.do === "update-engine" ? e.bin : "";
+      installOrUpdate(e.id, { bin, open: openBrowser })
+        .then((line) => say(line), (error) => say(error.message, false))
+        .finally(() => { hub.redetect(); checkLatest({ force: true }).then(() => hub.emit("change")); });
+      return say(ENGINES[e.id].PACKAGE ? `กำลัง${bin ? "อัปเดต" : "ติดตั้ง"} ${e.label}… (ใช้เวลาสักครู่)` : `${e.label}: เปิดหน้าดาวน์โหลด`);
+    }
+    case "check-engines": await checkLatest({ force: true }); hub.redetect(); return say("ตรวจ AI ทุกตัวและเวอร์ชันล่าสุดแล้ว");
+    case "clear-job": { if (!clearJob(String(body.key || ""))) throw new Error("ไม่พบงานนี้ (อาจถูกล้างไปแล้ว)"); return say("ลบงานออกจากประวัติแล้ว"); }
+    case "clear-jobs": { const n = clearAllJobs(); log(`ล้างประวัติงานทั้งหมดจากหน้าสถานะ (${n} งาน)`); return say(n ? `ล้างประวัติงานแล้ว ${n} งาน` : "ไม่มีประวัติงานให้ล้าง"); }
+    case "redetect": hub.redetect(); return say("ตรวจ AI บนเครื่องนี้ใหม่แล้ว");
     case "check-update": return say(await checkNow());
     case "update-now": return say(await checkNow({ apply: true }));
     case "autoupdate": setSettings({ autoUpdate: Boolean(body.value) }); return say(body.value ? "อัปเดตอัตโนมัติเมื่อมีเวอร์ชันใหม่" : "ปิดอัปเดตอัตโนมัติแล้ว (กดอัปเดตเองในหน้านี้ได้)");
@@ -226,6 +260,10 @@ export const stopUi = () => running?.close();
 export function startUi({ port = Number(process.env.HOMEDAY_AI_WORKER_UI_PORT) || 47815 } = {}) {
   ensureHome();
   refreshAutostart();
+  if (!process.env.HOMEDAY_AI_WORKER_OFFLINE) {
+    checkLatest().then(() => hub.emit("change"));
+    setInterval(() => checkLatest().then(() => hub.emit("change")), 6 * 60 * 60_000).unref();
+  }
   const token = randomBytes(24).toString("base64url");
   return new Promise((resolve, reject) => {
     let at = port;

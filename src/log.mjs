@@ -1,4 +1,5 @@
 import { appendFileSync, existsSync, renameSync, statSync } from "node:fs";
+import { stamp } from "./history.mjs";
 import { ensureHome, LOG } from "./paths.mjs";
 
 let quiet = false;
@@ -10,7 +11,7 @@ export const setQuiet = (value) => { quiet = value; };
 
 export function log(...parts) {
   if (off) return;
-  const line = `[${new Date().toLocaleString("th-TH", { hour12: false })}] ${parts.join(" ")}`;
+  const line = `[${stamp()}] ${parts.join(" ")}`;
   if (!quiet) console.log(line);
   try {
     ensureHome();

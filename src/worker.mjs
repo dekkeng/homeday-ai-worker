@@ -2,9 +2,10 @@ import { EventEmitter } from "node:events";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { call } from "./client.mjs";
-import { concurrencyOf, ensureConfig, readConfig, workingConnections } from "./config.mjs";
+import { concurrencyOf, enginesOf, ensureConfig, isDefaultModel, pickModel, readConfig, workingConnections } from "./config.mjs";
 import { ENGINES, detect } from "./engines/index.mjs";
 import { LIMIT_RE, resetTime } from "./limits.mjs";
+import { addJob, housekeep } from "./history.mjs";
 import { host, log } from "./log.mjs";
 import { LOCK, PROTOCOL, VERSION, ensureHome } from "./paths.mjs";
 import { draining, tick as updateTick, updater } from "./update.mjs";
@@ -18,7 +19,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /**
  * What the running worker knows, for the status page and the tray: the engines found, each app's last answer, the
- * jobs running and the last ones done. Emits "change" when something worth showing changed.
+ * jobs running (the jobs done are in history.mjs). Emits "change" when something worth showing changed.
  */
 export const hub = Object.assign(new EventEmitter(), {
   startedAt: Date.now(),
@@ -26,7 +27,6 @@ export const hub = Object.assign(new EventEmitter(), {
   /** url → { status: "active" | "limited" | "revoked" | "error", message, lastOkAt, limitedUntil } */
   apps: new Map(),
   running: new Map(),
-  recent: [],
   redetect: () => {},
 });
 const changed = () => hub.emit("change");
@@ -65,9 +65,10 @@ function infoOf(engines, concurrency) {
     worker: VERSION,
     protocol: PROTOCOL,
     engines: ready.map((e) => e.id).join(","),
-    claude: engines.claude?.ready ? engines.claude.status.version : "",
-    codex: engines.codex?.ready ? engines.codex.status.version : "",
+    ...Object.fromEntries(ready.map((e) => [e.id, e.status.version])),
     plan: ready.map((e) => `${e.id}:${e.status.plan || "?"}`).join(" "),
+    can: Object.fromEntries(ready.map((e) => [e.id, e.can.join(",")])),
+    models: Object.fromEntries(ready.filter((e) => e.status.models).map((e) => [e.id, e.status.models.slice(0, 30).join(",")])),
     concurrency,
     os: process.platform,
   };
@@ -100,7 +101,8 @@ async function runJob(connection, job, engines, running, key) {
   }, PROGRESS_MS);
   let result;
   try {
-    if (!engine || !found?.ready) throw new Error(`เครื่องนี้ใช้ ${engine?.LABEL || engineId} ไม่ได้ (ไม่ได้ติดตั้งหรือยังไม่ได้ล็อกอิน)`);
+    if (!engine || !found?.ready) throw new Error(`เครื่องนี้ใช้ ${engine?.LABEL || engineId} ไม่ได้ (ไม่ได้ติดตั้ง ปิดไว้ หรือยังไม่ได้ล็อกอิน)`);
+    if ((Array.isArray(job.tools) ? job.tools : []).includes("image") && !engine.CAN.includes("image")) throw new Error(`${engine.LABEL} สร้างรูปไม่ได้: ใช้ codex กับงานสร้างรูป`);
     let input = null;
     if (job.input) {
       const reply = await server("input", { id: job.id });
@@ -108,9 +110,14 @@ async function runJob(connection, job, engines, running, key) {
       if (!input.length) throw new Error("ไม่ได้รับไฟล์แนบของงานจากระบบ");
     }
     if (stopped) throw new Error(stopped);
+    const picture = (Array.isArray(job.tools) ? job.tools : []).includes("image") || Boolean(input?.some((block) => block.type === "image"));
+    const model = pickModel(readConfig(), engineId, job, picture);
+    if (model && isDefaultModel(job.model)) log(`  ${where}: ใช้โมเดล ${model} ตามที่ตั้งในเครื่อง (งาน${picture ? "รูป" : "ข้อความ"})`);
+    job = { ...job, model };
+    if (running.get(key)) running.get(key).model = model;
     result = await engine.runJob(found.bin, job, { input, onText: (t) => { text = t; }, register: (fn) => { kill = fn; if (stopped) fn(stopped); } });
   } catch (error) {
-    result = { output: "", error: stopped || error?.message || String(error), detail: "", usage: {}, model: job.model || "", sources: [], searches: 0 };
+    result = { output: "", error: stopped || error?.message || String(error), detail: "", usage: {}, model: job.model || "", sources: [], searches: 0, images: [] };
   } finally {
     clearInterval(progress);
   }
@@ -126,13 +133,13 @@ async function runJob(connection, job, engines, running, key) {
     usage,
     sources: result.sources.slice(0, 400),
     searches: result.searches,
+    ...(result.images?.length ? { images: result.images } : {}),
     ...(failed ? { error: result.error.slice(0, 1500), limited, ...(resetsAt ? { resetsAt } : {}) } : {}),
   }).catch((error) => log(`ส่งผลงาน ${where} ไม่สำเร็จ: ${error.message}`));
   const seconds = Math.round((Date.now() - started) / 1000);
-  hub.recent.unshift({ app, id: job.id, label: job.label || "", engine: engineId, model: result.model || job.model || "", at: started, seconds, ok: !failed, error: failed ? result.error.slice(0, 300) : "", chars: result.output.length, searches: result.searches || 0 });
-  hub.recent.length = Math.min(hub.recent.length, 40);
+  addJob({ app, id: job.id, label: job.label || "", engine: engineId, model: result.model || job.model || "", at: started, seconds, ok: !failed, error: failed ? result.error.slice(0, 300) : "", chars: result.output.length, searches: result.searches || 0, images: result.images?.length || 0 });
   log(failed ? `✗ ${where}: ${result.error.slice(0, 300)}${limited ? " (โควตาแพ็กเกจหมด: ระบบจะใช้ API แทนจนกว่าจะรีเซ็ต)" : ""}`
-    : `✓ ${where}: ${result.output.length.toLocaleString()} ตัวอักษร ใน ${seconds} วิ (${result.model}${result.searches ? ` • ค้นเว็บ ${result.searches} ครั้ง` : ""}${result.sources.length ? ` • ลิงก์ ${result.sources.length}` : ""})`);
+    : `✓ ${where}: ${result.output.length.toLocaleString()} ตัวอักษร ใน ${seconds} วิ (${result.model}${result.searches ? ` • ค้นเว็บ ${result.searches} ครั้ง` : ""}${result.sources.length ? ` • ลิงก์ ${result.sources.length}` : ""}${result.images?.length ? ` • รูป ${result.images.length}` : ""})`);
 }
 
 /**
@@ -142,11 +149,12 @@ async function runJob(connection, job, engines, running, key) {
 export async function startWorker({ stop, lock = true } = {}) {
   if (lock) await takeLock();
   ensureConfig();
-  let engines = detect();
+  let chosen = JSON.stringify(enginesOf(readConfig()));
+  let engines = detect(enginesOf(readConfig()));
   hub.engines = engines;
   let detectedAt = Date.now();
-  hub.redetect = () => { engines = detect(); hub.engines = engines; detectedAt = Date.now(); changed(); return engines; };
-  const describe = () => Object.values(engines).map((e) => `${e.label}: ${e.ready ? `${e.status.version}${e.status.plan ? ` (${e.status.plan})` : ""}` : e.bin ? "ยังไม่ได้ล็อกอิน" : "ไม่ได้ติดตั้ง"}`).join(" • ");
+  hub.redetect = () => { chosen = JSON.stringify(enginesOf(readConfig())); engines = detect(enginesOf(readConfig())); hub.engines = engines; detectedAt = Date.now(); changed(); return engines; };
+  const describe = () => Object.values(engines).filter((e) => e.bin).map((e) => `${e.label}: ${!e.on ? "ปิดไว้" : e.ready ? `${e.status.version}${e.status.plan ? ` (${e.status.plan})` : ""}` : "ยังไม่ได้ล็อกอิน"}`).join(" • ") || "ยังไม่ได้ติดตั้ง AI ตัวไหน";
   log(`Homeday AI Worker ${VERSION} • ${describe()}`);
   for (const e of Object.values(engines)) if (e.status?.warning) log(`คำเตือน: ${e.status.warning}`);
   const running = hub.running;
@@ -160,17 +168,20 @@ export async function startWorker({ stop, lock = true } = {}) {
   while (!stop?.aborted) {
     // updates itself from GitHub releases (src/update.mjs); not in tests (stop)
     if (!stop) updateTick({ idle: running.size === 0, restart: quit });
-    // a CLI signed in or out meanwhile
-    if (Date.now() - detectedAt > 10 * 60_000) {
+    // the log keeps 24 hours, the jobs 7 days (src/history.mjs)
+    const gone = housekeep();
+    if (gone) { log(`ล้างประวัติงานที่เก่ากว่า 7 วันแล้ว ${gone} งาน`); changed(); }
+    // a CLI signed in or out meanwhile, or the AIs switched on changed
+    if (Date.now() - detectedAt > 10 * 60_000 || JSON.stringify(enginesOf(readConfig())) !== chosen) {
       detectedAt = Date.now();
       const before = describe();
       hub.redetect();
       if (describe() !== before) log(`เปลี่ยนแปลง: ${describe()}`);
     }
     if (!Object.values(engines).some((e) => e.ready)) {
-      if (shown !== "none") { shown = "none"; log("ยังไม่มีตัวไหนพร้อม: ล็อกอิน Claude Code (claude auth login) หรือ Codex (codex login) แล้วรอสักครู่"); }
+      if (shown !== "none") { shown = "none"; log("ยังไม่มี AI ตัวไหนพร้อม: เปิดหน้าสถานะ (homeday-ai-worker open) แล้วเลือก ติดตั้ง และล็อกอิน AI ที่จะใช้"); }
       // checked again soon: the status page's buttons sign in, and redetect() wakes this up
-      for (let i = 0; i < (stop ? 2 : 15) && !Object.values(engines).some((e) => e.ready); i++) await sleep(stop ? 100 : 1000);
+      for (let i = 0; i < (stop ? 2 : 15) && !Object.values(engines).some((e) => e.ready) && JSON.stringify(enginesOf(readConfig())) === chosen; i++) await sleep(stop ? 100 : 1000);
       if (!Object.values(engines).some((e) => e.ready)) detectedAt = Date.now() - 9.5 * 60_000;
       continue;
     }

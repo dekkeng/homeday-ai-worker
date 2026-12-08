@@ -8,6 +8,8 @@ export const HOME = process.env.HOMEDAY_AI_WORKER_HOME || join(homedir(), ".home
 export const CONFIG = join(HOME, "config.json");
 export const LOG = join(HOME, "worker.log");
 export const LOCK = join(HOME, "worker.lock");
+/** The jobs done in the last 7 days (src/history.mjs). */
+export const HISTORY = join(HOME, "history.json");
 /** The working folder Claude Code and Codex run in: empty, nothing of this computer's in it. */
 export const WORK = join(HOME, "work");
 /** This package's folder and its command-line entry (the sign-in task runs it). */

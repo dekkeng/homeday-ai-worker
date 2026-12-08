@@ -1,0 +1,12 @@
+{
+  "name": "homeday-ai-worker-server",
+  "version": "1.0.0",
+  "description": "Server side of Homeday AI Worker: let your web app run AI work on your users' own computers (Claude Code, Codex, Gemini CLI, Copilot CLI, Ollama).",
+  "type": "module",
+  "main": "index.mjs",
+  "types": "index.d.ts",
+  "exports": { ".": { "types": "./index.d.ts", "default": "./index.mjs" } },
+  "files": ["index.mjs", "index.d.ts", "README.md"],
+  "engines": { "node": ">=18" },
+  "keywords": ["ai", "claude", "codex", "gemini", "ollama", "worker"]
+}

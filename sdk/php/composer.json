@@ -1,0 +1,7 @@
+{
+  "name": "homeday/ai-worker-server",
+  "description": "Server side of Homeday AI Worker: let your web app run AI work on your users' own computers (Claude Code, Codex, Gemini CLI, Copilot CLI, Ollama).",
+  "type": "library",
+  "require": { "php": ">=7.4", "ext-pdo": "*", "ext-json": "*", "ext-mbstring": "*" },
+  "autoload": { "psr-4": { "HomedayAiWorker\\": "src/" } }
+}

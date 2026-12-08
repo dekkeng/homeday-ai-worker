@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 /** A .js/.mjs/.cjs entry runs with this node (also how tests swap in a fake CLI); anything else runs as is. */
@@ -20,6 +21,19 @@ export function findBin(candidates, name, fromShim) {
     const real = fromShim(join(dirname(line), "node_modules"));
     if (real && existsSync(real)) return real;
   }
+  return "";
+}
+
+/** A file of a package npm installed globally, wherever npm puts them on this computer, or "". */
+export function npmGlobalFile(...parts) {
+  const roots = [
+    process.env.APPDATA && join(process.env.APPDATA, "npm", "node_modules"),
+    join(homedir(), ".local", "lib", "node_modules"),
+    "/usr/local/lib/node_modules",
+    "/opt/homebrew/lib/node_modules",
+    "/usr/lib/node_modules",
+  ];
+  for (const root of roots.filter(Boolean)) if (existsSync(join(root, ...parts))) return join(root, ...parts);
   return "";
 }
 

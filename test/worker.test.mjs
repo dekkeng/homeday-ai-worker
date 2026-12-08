@@ -10,7 +10,9 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 process.env.HOMEDAY_AI_WORKER_HOME = mkdtempSync(join(tmpdir(), "hdw-test-"));
 process.env.CLAUDE_BIN = join(here, "fake-claude.mjs");
 process.env.CODEX_BIN = join(here, "fake-codex.mjs");
-const { addConnection } = await import("../src/config.mjs");
+const { addConnection, setSettings } = await import("../src/config.mjs");
+// only the fake CLIs: not whatever else this computer has (Ollama, Gemini, …)
+setSettings({ engines: ["claude", "codex"] });
 const { setQuiet } = await import("../src/log.mjs");
 const { startWorker } = await import("../src/worker.mjs");
 setQuiet(true);
@@ -94,4 +96,35 @@ test("runs Claude and Codex jobs from an app and reports text, sources and searc
   assert.equal(limited.limited, true);
   assert.match(limited.error, /usage limit/);
   assert.ok(limited.resetsAt);
+});
+
+test("a job that asks for the default model gets the one set on this computer; a named model wins", async () => {
+  setSettings({ model: { engine: "claude", kind: "text", value: "opus" } });
+  setSettings({ model: { engine: "claude", kind: "image", value: "haiku" } });
+  setSettings({ model: { engine: "codex", kind: "image", value: "gpt-6-luna" } });
+  const image = { type: "image", source: { type: "base64", media_type: "image/png", data: Buffer.from("png").toString("base64") } };
+  const app = await fakeApp(
+    [
+      { id: 11, engine: "claude", model: "default", system: "s", prompt: "text job" },
+      { id: 12, engine: "claude", system: "s", prompt: "picture in", input: true },
+      { id: 13, engine: "claude", model: "sonnet", system: "s", prompt: "named" },
+      { id: 14, engine: "codex", model: "default", system: "s", prompt: "DRAW a star", tools: ["image"] },
+      { id: 15, engine: "codex", model: "", system: "s", prompt: "text on codex" },
+    ],
+    { 12: [{ type: "text", text: "รูปนี้คืออะไร" }, image] },
+  );
+  addConnection({ url: app.url, token: TOKEN, name: "Model app" });
+  const stop = new AbortController();
+  const worker = startWorker({ stop: stop.signal, lock: false });
+  await app.done();
+  stop.abort();
+  await worker;
+  app.close();
+
+  assert.equal(app.finished.get(11).model, "claude-opus-test");
+  assert.equal(app.finished.get(12).model, "claude-haiku-test");
+  assert.equal(app.finished.get(13).model, "claude-sonnet-test");
+  assert.match(app.finished.get(14).output || app.finished.get(14).error, /model=gpt-6-luna|สร้างรูปแล้ว/);
+  assert.equal(app.finished.get(14).model, "gpt-6-luna");
+  assert.match(app.finished.get(15).output, /model=default/);
 });

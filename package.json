@@ -1,7 +1,7 @@
 {
   "name": "homeday-ai-worker",
-  "version": "1.1.0",
-  "description": "Runs the AI requests of Homeday's apps (Content OS, Homeday CRM, …) on your own computer with your own Claude plan. Polls each connected app over HTTPS with its secret key; no port is opened.",
+  "version": "1.2.0",
+  "description": "Lets web apps run AI work on your own computer with your own AI plans (Claude Code, Codex, Gemini CLI, GitHub Copilot CLI) or local models (Ollama). The worker polls each connected app over HTTPS; no port is opened.",
   "type": "module",
   "private": true,
   "bin": { "homeday-ai-worker": "bin/homeday-ai-worker.mjs" },

@@ -13,12 +13,13 @@ main{max-width:980px;margin:0 auto;padding:20px 18px 60px;display:grid;gap:16px}
 .card h2{font-size:15px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
 .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.grow{flex:1;min-width:0}
 .item{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.item:first-of-type{border-top:0}
+.models{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}.models input[type=text]{width:170px;padding:4px 8px;font-size:12px}
 .name{font-weight:600}.muted{color:var(--muted)}.small{font-size:12.5px}.tiny{font-size:11.5px}
 .badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:2px 9px;border-radius:99px;background:#f1efe9;color:var(--muted);white-space:nowrap}
 .badge.green{background:#dcfce7;color:var(--green)}.badge.amber{background:#fef3c7;color:var(--amber)}.badge.red{background:#fee2e2;color:var(--red)}.badge.blue{background:#dbeafe;color:var(--blue)}
 button{font:inherit;font-size:13px;border:1px solid var(--line);background:#fff;border-radius:9px;padding:6px 12px;cursor:pointer;color:var(--ink)}
 button:hover{background:#faf9f6}button.primary{background:var(--brand);border-color:var(--brand);color:#fff}button.primary:hover{opacity:.92}
-button.danger{color:var(--red)}button:disabled{opacity:.5;cursor:default}
+button.danger{color:var(--red)}button.x{border:0;background:transparent;color:var(--muted);padding:2px 6px;font-size:14px;line-height:1}button.x:hover{color:var(--red);background:#fee2e2}button:disabled{opacity:.5;cursor:default}
 input[type=text],select{font:inherit;font-size:13px;border:1px solid var(--line);border-radius:9px;padding:7px 10px;background:#fff}
 .switch{position:relative;width:38px;height:22px;flex:none}.switch input{opacity:0;width:0;height:0}
 .switch span{position:absolute;inset:0;background:#d6d3cc;border-radius:99px;transition:.15s;cursor:pointer}
@@ -33,14 +34,15 @@ pre{margin:0;max-height:300px;overflow:auto;background:#1c1b19;color:#e7e3da;bor
 <main>
 <div id="notice"></div>
 <section class="card"><h2>สถานะ</h2><div id="status"></div></section>
-<section class="card"><h2>AI บนเครื่องนี้ <span class="muted small">ล็อกอินบัญชีของเครื่องนี้ แต่ละเครื่องใช้คนละบัญชีได้</span></h2><div id="engines"></div>
-<div class="row" style="margin-top:10px"><button data-do="redetect">ตรวจใหม่</button></div></section>
+<section class="card"><h2>AI บนเครื่องนี้ <span class="muted small">เปิดสวิตช์ตัวที่จะใช้ แล้วติดตั้งและล็อกอินบัญชีของเครื่องนี้ (แต่ละเครื่องใช้คนละบัญชีได้)</span></h2><div id="engines"></div>
+<div class="tiny muted" style="margin-top:8px">โมเดลเริ่มต้น: ใช้กับงานที่ระบบส่งมาโดยไม่ระบุโมเดล (หรือส่ง default) ถ้าระบบระบุโมเดลมา จะใช้ตามที่ระบบส่ง • งานรูป = งานสร้างรูป หรืองานที่แนบรูปมา (เว้นว่าง = ใช้โมเดลของงานข้อความ) • เว้นว่างทั้งคู่ = ค่าเริ่มต้นของ AI ตัวนั้น</div>
+<div class="row" style="margin-top:10px"><button data-do="redetect">ตรวจใหม่</button><button data-do="check-engines">ตรวจเวอร์ชันใหม่</button></div></section>
 <section class="card"><h2>ระบบที่รับงาน</h2><div id="apps"></div>
-<div class="row" style="margin-top:12px"><input type="text" id="addv" class="grow" placeholder="เพิ่มระบบ: ที่อยู่ เช่น my.homeday.co.th หรือวางคีย์ hdw1.…"><button class="primary" id="addb">เพิ่ม</button></div>
+<div class="row" style="margin-top:12px"><input type="text" id="addv" class="grow" placeholder="เพิ่มระบบ: ที่อยู่ เช่น app.example.com หรือวางคีย์ hdw1.…"><button class="primary" id="addb">เพิ่ม</button></div>
 <div class="tiny muted" style="margin-top:6px">ใส่ที่อยู่แล้วเบราว์เซอร์จะเปิดหน้าอนุญาตของระบบนั้น (ล็อกอินด้วยบัญชีของคุณ) งานของบัญชีไหนจะมาที่เครื่องที่บัญชีนั้นอนุญาตไว้</div></section>
 <section class="card"><h2>ตั้งค่า</h2><div id="settings"></div></section>
-<section class="card"><h2>งาน</h2><div id="jobs"></div></section>
-<section class="card"><h2>บันทึกการทำงาน</h2><pre id="log"></pre></section>
+<section class="card"><h2><span class="grow">งาน <span class="muted small">เก็บประวัติ 7 วัน (ล้างงานที่เก่ากว่าวันละครั้ง)</span></span><span id="jobsact"></span></h2><div id="jobs"></div></section>
+<section class="card"><h2>บันทึกการทำงาน <span class="muted small">เก็บ 24 ชั่วโมงล่าสุด</span></h2><pre id="log"></pre></section>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -55,7 +57,7 @@ async function act(body) {
   busy = false; draw();
 }
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-do]"); if (!b) return; const d = { ...b.dataset }; if (d.confirm && !confirm(d.confirm)) return; delete d.confirm; act(d); });
-document.addEventListener("change", (e) => { const t = e.target; if (t.dataset.enable) act({ do: "enable", url: t.dataset.enable, value: t.checked }); if (t.id === "conc") act({ do: "concurrency", value: t.value }); if (t.id === "auto") act({ do: "autostart", value: t.checked }); if (t.id === "autoup") act({ do: "autoupdate", value: t.checked }); if (t.id === "autoconn") act({ do: "autoconnect", value: t.checked }); });
+document.addEventListener("change", (e) => { const t = e.target; if (t.dataset.enable) act({ do: "enable", url: t.dataset.enable, value: t.checked }); if (t.dataset.engineOn) act({ do: "engine", engine: t.dataset.engineOn, value: t.checked }); if (t.dataset.model) act({ do: "model", engine: t.dataset.model, kind: t.dataset.kind, value: t.value.trim() }); if (t.id === "conc") act({ do: "concurrency", value: t.value }); if (t.id === "auto") act({ do: "autostart", value: t.checked }); if (t.id === "autoup") act({ do: "autoupdate", value: t.checked }); if (t.id === "autoconn") act({ do: "autoconnect", value: t.checked }); });
 const updateLine = (u) => u.status === "checking" ? "กำลังตรวจ…" : u.status === "waiting" ? "จะอัปเดตเป็น v" + esc(u.latest) + " เมื่องานที่ทำอยู่เสร็จ (ระหว่างนี้ไม่รับงานใหม่)"
   : u.status === "installing" ? "กำลังอัปเดตเป็น v" + esc(u.latest) + "…" : u.status === "restarting" ? "อัปเดตแล้ว กำลังเปิดใหม่…"
   : u.status === "available" ? "มีเวอร์ชันใหม่ v" + esc(u.latest) : u.status === "dev" ? "มี v" + esc(u.latest) + " (โฟลเดอร์นี้เป็น git checkout: ใช้ git pull)"
@@ -76,12 +78,22 @@ function draw() {
   $("hact").innerHTML = S.paused ? '<button class="primary" data-do="resume">▶ เปิดรับงาน</button>' : '<button data-do="pause" style="background:transparent;color:#fff;border-color:#ffffff66">⏸ หยุดรับงานชั่วคราว</button>';
   $("notice").innerHTML = S.notice ? '<div class="notice ' + (S.notice.ok ? "" : "bad") + '">' + esc(S.notice.text) + "</div>" : "";
   $("status").innerHTML = '<div class="big">' + (S.paused ? "หยุดรับงานชั่วคราว: งานไปใช้ API" : !ready.length ? "ยังไม่มี AI ที่ล็อกอินไว้" : S.running.length ? "กำลังทำ " + S.running.length + " งาน" : live.length ? "พร้อมรับงานจาก " + live.map((a) => a.name).join(", ") : "ยังไม่ได้เชื่อมกับระบบไหน") + "</div>"
-    + '<div class="muted small">' + (ready.length ? "ใช้ " + ready.map((e) => e.label + (e.account ? " (" + esc(e.account) + ")" : "")).join(" • ") : "ติดตั้งและล็อกอิน Claude Code หรือ Codex ด้านล่าง") + "</div>";
-  $("engines").innerHTML = S.engines.map((e) => '<div class="item"><div class="grow"><div class="name">' + esc(e.label) + ' <span class="muted small">' + (e.id === "claude" ? "แพ็กเกจ Claude Pro / Max" : "แพ็กเกจ ChatGPT Plus / Pro") + "</span></div>"
-    + '<div class="small muted">' + (!e.installed ? "ยังไม่ได้ติดตั้ง" : e.ready ? "v" + esc(e.version) + (e.plan ? " • " + esc(e.plan) : "") + (e.account ? " • " + esc(e.account) : "") : "ติดตั้งแล้ว (v" + esc(e.version) + ") ยังไม่ได้ล็อกอิน") + "</div>"
-    + (e.warning ? '<div class="small" style="color:var(--red)">' + esc(e.warning) + "</div>" : "") + "</div>"
-    + (e.ready ? '<span class="badge green">พร้อม</span>' : '<span class="badge">ไม่พร้อม</span>')
-    + (!e.installed ? '<button class="primary" data-do="install-engine" data-engine="' + e.id + '">ติดตั้ง</button>' : '<button ' + (e.ready ? "" : 'class="primary"') + ' data-do="login" data-engine="' + e.id + '">' + (e.ready ? "เปลี่ยนบัญชี" : "ล็อกอิน") + "</button>") + "</div>").join("");
+    + '<div class="muted small">' + (ready.length ? "ใช้ " + ready.map((e) => e.label + (e.account ? " (" + esc(e.account) + ")" : "")).join(" • ") : "เลือก ติดตั้ง และล็อกอิน AI ที่จะใช้ด้านล่าง") + "</div>";
+  const caps = (e) => (e.can.includes("web") ? "ค้นเว็บ • " : "") + (e.can.includes("input") ? "อ่านรูป/PDF" : "") + (e.can.includes("image") ? " • สร้างรูป" : "");
+  const modelBox = (e, kind) => '<input type="text" data-model="' + e.id + '" data-kind="' + kind + '" list="ml-' + e.id + '" value="' + esc(e.models[kind]) + '" placeholder="' + (kind === "image" ? "เหมือนงานข้อความ" : "ค่าเริ่มต้นของ AI") + '" title="กด Enter หรือคลิกที่อื่นเพื่อบันทึก">';
+  const models = (e) => !e.on || !e.installed ? "" : '<div class="models tiny muted">โมเดลเริ่มต้น: งานข้อความ ' + modelBox(e, "text") + " งานรูป " + modelBox(e, "image")
+    + '<datalist id="ml-' + e.id + '">' + e.suggest.map((m) => '<option value="' + esc(m) + '">').join("") + "</datalist></div>";
+  if (!document.activeElement?.dataset?.model) $("engines").innerHTML = S.engines.map((e) => '<div class="item">'
+    + '<label class="switch" title="ใช้ AI ตัวนี้บนเครื่องนี้"><input type="checkbox" data-engine-on="' + e.id + '"' + (e.on ? " checked" : "") + "><span></span></label>"
+    + '<div class="grow"><div class="name">' + esc(e.label) + ' <span class="muted small">' + esc(e.about) + "</span></div>"
+    + '<div class="small muted">' + (e.busy ? (e.busy === "installing" ? "กำลังติดตั้ง…" : "กำลังอัปเดต…") : !e.installed ? "ยังไม่ได้ติดตั้ง" : "v" + esc(e.version) + (e.outdated ? ' <span style="color:var(--amber)">• มี v' + esc(e.latest) + "</span>" : "") + (e.plan ? " • " + esc(e.plan) : "") + (e.account ? " • " + esc(e.account) : "") + (e.signedIn === false ? " • ยังไม่ได้ล็อกอิน" : ""))
+    + ' <span class="tiny">(' + caps(e) + ")</span></div>"
+    + (e.warning && e.on ? '<div class="small" style="color:var(--red)">' + esc(e.warning) + "</div>" : "") + models(e) + "</div>"
+    + (!e.on ? '<span class="badge">ไม่ใช้</span>' : e.ready ? '<span class="badge green">พร้อม</span>' : '<span class="badge">ไม่พร้อม</span>')
+    + (!e.installed ? '<button class="primary" data-do="install-engine" data-engine="' + e.id + '"' + (e.busy ? " disabled" : "") + ">ติดตั้ง</button>"
+      : (e.login ? '<button ' + (e.signedIn === false && e.on ? 'class="primary"' : "") + ' data-do="login" data-engine="' + e.id + '">' + (e.signedIn === false ? "ล็อกอิน" : "เปลี่ยนบัญชี") + "</button>" : "")
+        + '<button ' + (e.outdated ? 'class="primary"' : "") + ' data-do="update-engine" data-engine="' + e.id + '"' + (e.busy ? " disabled" : "") + ' title="อัปเดตเป็นเวอร์ชันล่าสุด">อัปเดต</button>')
+    + "</div>").join("");
   $("apps").innerHTML = S.apps.length ? S.apps.map((a) => '<div class="item">'
     + '<label class="switch" title="' + (a.connected ? "เปิด/ปิดรับงานจากระบบนี้" : "เปิด = เชื่อมต่อเองตอนเปิด worker") + '"><input type="checkbox" data-enable="' + esc(a.url) + '"' + (a.enabled ? " checked" : "") + "><span></span></label>"
     + '<div class="grow"><div class="name">' + esc(a.name) + ' <span class="muted small">' + esc(a.host) + "</span></div>"
@@ -98,10 +110,12 @@ function draw() {
     + '<div class="item"><div class="grow"><div class="name">อัปเดตอัตโนมัติ</div><div class="small muted">ติดตั้งเวอร์ชันใหม่เองเมื่อว่างงาน แล้วเปิดใหม่ (งานช่วงนั้นไปใช้ API ชั่วครู่)</div></div><label class="switch"><input type="checkbox" id="autoup"' + (S.update.auto ? " checked" : "") + "><span></span></label></div>"
     + '<div class="item"><div class="grow"><div class="name">ปิด worker</div><div class="small muted">หยุดทั้งหมดจนกว่าจะเปิดใหม่ (' + (S.platform === "win32" ? "เมนู Start" : S.platform === "darwin" ? "Spotlight / ~/Applications" : "เมนูแอป หรือคำสั่ง homeday-ai-worker open") + ' › Homeday AI Worker) ระหว่างนั้นงานไปใช้ API</div></div><button class="danger" data-do="quit" data-confirm="ปิด Homeday AI Worker?">ปิด</button></div>'
     + '<div class="item"><div class="grow"><div class="name">ถอนการติดตั้ง</div><div class="small muted">เอา worker ออกจากเครื่องนี้: ไม่เปิดเองตอนล็อกอิน ลบคำสั่ง homeday-ai-worker ข้อมูล และการเชื่อมต่อ (แล้วลบโฟลเดอร์โปรแกรมเองได้)</div></div><button class="danger" data-do="uninstall" data-confirm="ถอน Homeday AI Worker ออกจากเครื่องนี้? การเชื่อมต่อทั้งหมดจะถูกลบ">ถอนการติดตั้ง</button></div>';
-  $("jobs").innerHTML = (S.running.length || S.recent.length) ? "<table><tr><th>ระบบ</th><th>งาน</th><th>AI</th><th>ผล</th><th>เมื่อ</th></tr>"
-    + S.running.map((r) => "<tr><td>" + esc(r.app) + "</td><td>" + esc(r.label) + "</td><td>" + esc(r.engine + " " + r.model) + '</td><td><span class="badge blue">กำลังทำ ' + Math.round((Date.now() - r.startedAt) / 1000) + " วิ</span></td><td>" + time(r.startedAt) + "</td></tr>").join("")
-    + S.recent.map((r) => "<tr><td>" + esc(r.app) + "</td><td>" + esc(r.label) + "</td><td>" + esc(r.model || r.engine) + "</td><td>" + (r.ok ? '<span class="badge green">สำเร็จ</span> ' + r.seconds + " วิ" + (r.searches ? " • ค้น " + r.searches : "") : '<span class="badge red">ไม่สำเร็จ</span> <span class="tiny muted">' + esc(r.error) + "</span>") + "</td><td>" + time(r.at) + "</td></tr>").join("") + "</table>"
-    : '<div class="muted">ยังไม่มีงานตั้งแต่เปิด worker</div>';
+  $("jobsact").innerHTML = S.recentTotal ? '<button class="danger" data-do="clear-jobs" data-confirm="ล้างประวัติงานทั้งหมด ' + S.recentTotal + ' งาน?">ล้างทั้งหมด</button>' : "";
+  $("jobs").innerHTML = (S.running.length || S.recent.length) ? "<table><tr><th>ระบบ</th><th>งาน</th><th>AI</th><th>ผล</th><th>เมื่อ</th><th></th></tr>"
+    + S.running.map((r) => "<tr><td>" + esc(r.app) + "</td><td>" + esc(r.label) + "</td><td>" + esc(r.engine + " " + r.model) + '</td><td><span class="badge blue">กำลังทำ ' + Math.round((Date.now() - r.startedAt) / 1000) + " วิ</span></td><td>" + time(r.startedAt) + "</td><td></td></tr>").join("")
+    + S.recent.map((r) => "<tr><td>" + esc(r.app) + "</td><td>" + esc(r.label) + "</td><td>" + esc(r.model || r.engine) + "</td><td>" + (r.ok ? '<span class="badge green">สำเร็จ</span> ' + r.seconds + " วิ" + (r.searches ? " • ค้น " + r.searches : "") : '<span class="badge red">ไม่สำเร็จ</span> <span class="tiny muted">' + esc(r.error) + "</span>") + "</td><td>" + time(r.at) + '</td><td><button class="x" title="ลบงานนี้ออกจากประวัติ" data-do="clear-job" data-key="' + esc(r.key) + '">✕</button></td></tr>').join("") + "</table>"
+    + (S.recentTotal > S.recent.length ? '<div class="tiny muted" style="margin-top:6px">แสดง ' + S.recent.length + " งานล่าสุดจาก " + S.recentTotal + " งาน</div>" : "")
+    : '<div class="muted">ยังไม่มีงานใน 7 วันที่ผ่านมา</div>';
   const log = $("log"), bottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
   log.textContent = S.log.join("\\n"); if (bottom) log.scrollTop = log.scrollHeight;
 }

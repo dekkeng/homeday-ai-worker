@@ -33,11 +33,11 @@ function fakeApp() {
   return { server, codes };
 }
 
-test("a new computer lists the default apps, not connected", () => {
+test("a new computer lists no app until its owner adds one", () => {
   const config = ensureConfig();
-  assert.deepEqual(config.connections.map((c) => c.url), DEFAULT_APPS.map((a) => a.url));
-  assert.ok(config.connections.every((c) => !c.token && c.enabled));
-  assert.equal(endpointOf("my.homeday.co.th"), "https://my.homeday.co.th/api/ai-worker");
+  assert.deepEqual(DEFAULT_APPS, []);
+  assert.deepEqual(config.connections, []);
+  assert.equal(endpointOf("app.example.com"), "https://app.example.com/api/ai-worker");
   assert.equal(endpointOf("http://localhost:3000/"), "http://localhost:3000/api/ai-worker");
   assert.throws(() => endpointOf("http://evil.example"), /https/);
 });

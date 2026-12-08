@@ -8,7 +8,7 @@
  * on the tag v<version>. Raise "version" in package.json, commit and push first.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -35,6 +35,14 @@ const zip = join(dist, "homeday-ai-worker.zip");
 const tgz = join(dist, "homeday-ai-worker.tar.gz");
 run("git", ["archive", "--format=zip", "--prefix=homeday-ai-worker/", "-o", zip, "HEAD"]);
 run("git", ["archive", "--format=tar.gz", "--prefix=homeday-ai-worker/", "-o", tgz, "HEAD"]);
+// the server SDKs, each as one download with a name that stays the same (…/releases/latest/download/<name>)
+const sdkJs = join(dist, "homeday-ai-worker-server.tgz");
+// npm installs a .tgz whose top folder is "package/": git archive of the sdk/js folder alone
+run("git", ["archive", "--format=tar.gz", "--prefix=package/", "-o", sdkJs, "HEAD:sdk/js"]);
+const sdkPy = join(dist, "homeday_ai_worker.py");
+const sdkPhp = join(dist, "AiWorker.php");
+copyFileSync(join(root, "sdk", "python", "homeday_ai_worker.py"), sdkPy);
+copyFileSync(join(root, "sdk", "php", "src", "AiWorker.php"), sdkPhp);
 
 // what changed since the last release, from this repo's history
 const previous = tryRun("git", ["describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD"]);
@@ -44,5 +52,5 @@ writeFileSync(notes, `${changes || "- (ไม่มีรายการ)"}\n\n�
 
 run("git", ["tag", "-a", tag, "-m", tag, head]);
 run("git", ["push", "origin", tag]);
-console.log(run("gh", ["release", "create", tag, zip, tgz, "-R", DIST_REPO, "--title", tag, "--notes-file", notes]));
+console.log(run("gh", ["release", "create", tag, zip, tgz, sdkJs, sdkPy, sdkPhp, "-R", DIST_REPO, "--title", tag, "--notes-file", notes]));
 console.log(`ออก ${tag} แล้ว • ลิงก์ดาวน์โหลด: https://github.com/${DIST_REPO}/releases/latest/download/homeday-ai-worker.zip`);

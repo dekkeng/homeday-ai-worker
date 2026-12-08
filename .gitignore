@@ -2,3 +2,9 @@ node_modules/
 dist/
 *.log
 .env
+__pycache__/
+*.egg-info/
+sdk/python/build/
+*.db
+*.db-wal
+*.db-shm

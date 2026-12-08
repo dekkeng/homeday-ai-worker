@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { WORK } from "../paths.mjs";
@@ -7,13 +7,30 @@ import { findBin, onLines, run, runSync, wantsWeb, withoutKeys } from "./common.
 
 /**
  * Codex CLI (`codex exec`) under the ChatGPT plan it is signed in with (Plus / Pro / Business). It runs in a
- * read-only sandbox in an empty folder, with web search only when the job asks for it. Pictures are written to a
+ * read-only sandbox in an empty folder without the user's own config.toml (no MCP servers, plugins or rules of
+ * theirs), with the shell, code tools and image viewer turned off, web search only when the job asks for it, and
+ * image generation only for a job with "image" in its tools: the pictures Codex makes are sent back with the answer
+ * and removed from this computer. Pictures are written to a
  * folder of their own for the run (Codex takes images as files) and removed when it ends; PDFs are not supported
  * by Codex and are left out with a note. Codex does not report which pages its search returned, so the addresses
  * the answer cites are opened to check they exist, and only those count as seen.
  */
 export const ID = "codex";
 export const LABEL = "Codex (ChatGPT)";
+export const PLAN = "แพ็กเกจ ChatGPT Plus / Pro";
+export const PACKAGE = "@openai/codex";
+export const CAN = ["web", "input", "image"];
+export const LOGIN = ["login"];
+
+/** Model names to suggest in the settings: the ones Codex lists for this account (CODEX_HOME/models_cache.json). */
+export function suggestModels() {
+  try {
+    const cache = JSON.parse(readFileSync(join(process.env.CODEX_HOME || join(homedir(), ".codex"), "models_cache.json"), "utf8"));
+    return (Array.isArray(cache.models) ? cache.models : []).filter((m) => m?.slug && m.visibility !== "hide").map((m) => String(m.slug)).slice(0, 30);
+  } catch {
+    return [];
+  }
+}
 
 export function find() {
   return findBin(
@@ -56,6 +73,26 @@ function itemUrls(value, into, depth = 0) {
   if (typeof value === "object") for (const item of Object.values(value)) itemUrls(item, into, depth + 1);
 }
 
+/** The job may create pictures ("image" in its tools). */
+export const wantsImage = (job) => (Array.isArray(job.tools) ? job.tools : []).includes("image");
+
+const MEDIA = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
+/** The pictures Codex made in this run (CODEX_HOME/generated_images/<thread>/), as image blocks; their folder is removed. */
+export function takeImages(thread, home = process.env.CODEX_HOME || join(homedir(), ".codex")) {
+  if (!thread || /[\/.]/.test(thread)) return [];
+  const folder = join(home, "generated_images", thread);
+  if (!existsSync(folder)) return [];
+  const images = [];
+  try {
+    for (const name of readdirSync(folder).sort()) {
+      const type = MEDIA[name.split(".").pop().toLowerCase()];
+      if (type) images.push({ type: "image", source: { type: "base64", media_type: type, data: readFileSync(join(folder, name)).toString("base64") } });
+    }
+  } catch { /* ignore */ }
+  try { rmSync(folder, { recursive: true, force: true }); } catch { /* ignore */ }
+  return images.slice(0, 8);
+}
+
 const EXT = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
 
 /** The job's content blocks as one prompt, with pictures saved for --image (in the order the prompt names them). */
@@ -63,6 +100,7 @@ function promptOf(job, input, dir) {
   const parts = [];
   if (job.system) parts.push(`<instructions>\n${job.system}\n</instructions>`);
   if (job.prompt) parts.push(job.prompt);
+  if (wantsImage(job)) parts.push("(You can create pictures with your image generation tool. Every picture you create is sent back with your answer, so do not describe where it was saved.)");
   const images = [];
   let skipped = 0;
   for (const block of input || []) {
@@ -88,7 +126,10 @@ export function runJob(bin, job, ctx) {
     const web = wantsWeb(job);
     const { prompt, images } = promptOf(job, ctx.input, dir);
     const model = job.model && job.model !== "default" ? job.model : "";
-    const args = ["exec", "--json", "--skip-git-repo-check", "--color", "never", "--sandbox", "read-only", "--cd", dir, "--output-last-message", lastFile];
+    const draw = wantsImage(job);
+    const args = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--color", "never",
+      "--sandbox", "read-only", "--cd", dir, "--output-last-message", lastFile];
+    for (const feature of ["shell_tool", "unified_exec", "shell_snapshot", "apps", "plugins", "view_image", "memories", ...(draw ? [] : ["image_generation"])]) args.push("--disable", feature);
     if (model) args.push("--model", model);
     if (web) args.push("-c", "tools.web_search=true", "-c", 'web_search="live"');
     if (images.length) args.push(`--image=${images.join(",")}`);
@@ -102,12 +143,14 @@ export function runJob(bin, job, ctx) {
     let usedModel = model || "codex";
     let stderr = "";
     let searches = 0;
+    let thread = "";
     const sources = new Set();
     const flush = onLines(child.stdout, (line) => {
       if (!line.trim()) return;
       let event;
       try { event = JSON.parse(line); } catch { return; }
       // the current format: thread / turn / item events
+      if (event.type === "thread.started" && event.thread_id) thread = String(event.thread_id);
       const item = event.item;
       if (event.type === "item.completed" && item?.type === "agent_message" && typeof item.text === "string") { text = item.text; ctx.onText(text); }
       if ((event.type === "item.completed" || event.type === "item.started") && item?.type === "web_search") {
@@ -136,10 +179,15 @@ export function runJob(bin, job, ctx) {
       let output = text.trim();
       try { output = readFileSync(lastFile, "utf8").trim() || output; } catch { /* no file: the streamed text */ }
       try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
-      const error = stopped || failure || (!output ? stderr.trim() || `codex จบด้วยรหัส ${code} โดยไม่มีข้อความ` : "");
+      const made = draw ? takeImages(thread) : [];
+      if (made.length && !output) output = "(สร้างรูปแล้ว)";
+      // a Codex too old for the lock-down flags: say so, never run it without them
+      const tooOld = !output && /unexpected argument|unrecognized|unknown (option|feature)/i.test(stderr) && /ignore-user-config|ignore-rules|ephemeral|--disable|feature/i.test(stderr);
+      const error = stopped || failure || (tooOld ? "Codex บนเครื่องนี้เก่าเกินไป: กดอัปเดต Codex ในหน้าสถานะ (หรือ npm install -g @openai/codex@latest)" : "")
+        || (!output ? stderr.trim() || `codex จบด้วยรหัส ${code} โดยไม่มีข้อความ` : "");
       // the addresses the answer cites, checked by opening them
       if (!error && web) for (const url of await verifyUrls(urlsIn(output).filter((url) => !sources.has(url)))) sources.add(url);
-      resolve({ output: error ? "" : output, error, detail: stderr, usage, model: usedModel, sources: [...sources], searches });
+      resolve({ output: error ? "" : output, error, detail: stderr, usage, model: usedModel, sources: [...sources], searches, images: error ? [] : made });
     });
   });
 }

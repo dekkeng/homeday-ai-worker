@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Homeday AI Worker: macOS / Linux setup (install.ps1 for Windows). Installs Claude Code and/or Codex when missing,
-# signs them in, makes the homeday-ai-worker command, starts the worker at every sign-in, then opens its status page.
+# Homeday AI Worker: macOS / Linux setup (install.ps1 for Windows). Installs the AIs you choose (Claude Code, Codex,
+# Gemini CLI, GitHub Copilot CLI, Ollama), signs them in, makes the homeday-ai-worker command, starts the worker at
+# every sign-in, then opens its status page (where AIs can be added, updated and apps connected later).
 #   bash install.sh        (macOS: or double-click install.command)
 # Nothing needs sudo: what cannot go into npm's global folder goes into ~/.local.
 set -u
@@ -12,10 +13,11 @@ ask() {
   if [ -r /dev/tty ]; then read -r -p "$1 (Y/n) " a </dev/tty || a=""; fi
   case "$a" in "" | [yY]* | ใ*) return 0 ;; *) return 1 ;; esac
 }
-unset ANTHROPIC_API_KEY OPENAI_API_KEY
+unset ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY GOOGLE_API_KEY
 ORIG_PATH="$PATH"
 export PATH="$HOME/.local/bin:$PATH"
 OS="$(uname -s)"
+has() { command -v "$1" >/dev/null 2>&1; }
 
 # npm install -g where this user can write: npm's global folder, else ~/.local (bin in ~/.local/bin)
 npm_global() {
@@ -30,47 +32,87 @@ npm_global() {
   fi
 }
 
+IDS=(claude codex gemini copilot ollama)
+LABELS=("Claude Code" "Codex" "Gemini CLI" "GitHub Copilot CLI" "Ollama")
+PLANS=("แพ็กเกจ Claude Pro / Max" "แพ็กเกจ ChatGPT Plus / Pro (สร้างรูปได้)" "บัญชี Google (ฟรี / Google AI Pro)" "แพ็กเกจ GitHub Copilot" "โมเดลในเครื่อง ฟรี (เครื่องต้องแรงพอ)")
+PKGS=("@anthropic-ai/claude-code" "@openai/codex" "@google/gemini-cli" "@github/copilot" "")
+
 say ''
 say '=== ติดตั้ง Homeday AI Worker ==='
-say 'เครื่องนี้จะทำงาน AI ที่คุณสั่งในระบบของ Homeday ด้วยแพ็กเกจ Claude / ChatGPT รายเดือนของคุณ ไม่เสียค่า API'
+say 'ให้เว็บที่คุณเชื่อมไว้ส่งงาน AI มาทำบนเครื่องนี้ ด้วยแพ็กเกจ AI รายเดือนของคุณเอง (หรือโมเดลในเครื่อง) ไม่เสียค่า API'
 say ''
 
 say '[1/5] Node.js'
-if ! command -v node >/dev/null 2>&1; then
-  if [ "$OS" = Darwin ] && command -v brew >/dev/null 2>&1; then
+if ! has node; then
+  if [ "$OS" = Darwin ] && has brew; then
     if ask '      ยังไม่มี ติดตั้ง Node.js ด้วย Homebrew ไหม'; then brew install node; fi
   fi
 fi
-command -v node >/dev/null 2>&1 || fail 'ต้องมี Node.js 18 ขึ้นไปก่อน: https://nodejs.org (macOS: brew install node • Linux: แพ็กเกจ nodejs ของระบบ หรือ nvm) แล้วรันไฟล์นี้อีกครั้ง'
+has node || fail 'ต้องมี Node.js 18 ขึ้นไปก่อน: https://nodejs.org (macOS: brew install node • Linux: แพ็กเกจ nodejs ของระบบ หรือ nvm) แล้วรันไฟล์นี้อีกครั้ง'
 major="$(node -p 'process.versions.node.split(".")[0]')"
 [ "$major" -ge 18 ] || fail "Node.js เก่าไป (v$major) ต้อง 18 ขึ้นไป"
-command -v npm >/dev/null 2>&1 || fail 'ไม่พบ npm (มากับ Node.js): ติดตั้ง npm แล้วรันไฟล์นี้อีกครั้ง'
+has npm || fail 'ไม่พบ npm (มากับ Node.js): ติดตั้ง npm แล้วรันไฟล์นี้อีกครั้ง'
 say "      Node.js v$major"
 
-say '[2/5] Claude Code (แพ็กเกจ Claude Pro / Max)'
-if ! command -v claude >/dev/null 2>&1; then
-  if ask '      ยังไม่มี ติดตั้ง Claude Code ไหม'; then npm_global @anthropic-ai/claude-code; fi
-fi
-if command -v claude >/dev/null 2>&1; then
-  if ! claude auth status 2>/dev/null | grep -Eq '"loggedIn":[[:space:]]*true'; then
-    say '      ล็อกอินด้วยบัญชี Claude ที่จ่ายรายเดือน (เบราว์เซอร์จะเปิด)'
-    claude auth login --claudeai </dev/tty || true
-  fi
-fi
+say '[2/5] เลือก AI ที่จะใช้บนเครื่องนี้ (เพิ่ม/ปิด/อัปเดตทีหลังได้ในหน้าสถานะ)'
+default=""
+for i in 0 1 2 3 4; do
+  mark=""
+  if has "${IDS[$i]}"; then mark=" [มีแล้ว]"; default="${default:+$default,}$((i + 1))"; fi
+  say "      $((i + 1))) ${LABELS[$i]} - ${PLANS[$i]}$mark"
+done
+[ -n "$default" ] || default="1,2"
+answer=""
+if [ -r /dev/tty ]; then read -r -p "      ใส่หมายเลข คั่นด้วยจุลภาค (Enter = $default) " answer </dev/tty || answer=""; fi
+[ -n "$answer" ] || answer="$default"
+chosen=()
+for n in $(printf '%s' "$answer" | tr ', ' '\n\n'); do
+  case "$n" in [1-5]) id="${IDS[$((n - 1))]}"; case " ${chosen[*]:-} " in *" $id "*) ;; *) chosen+=("$id") ;; esac ;; esac
+done
+[ "${#chosen[@]}" -gt 0 ] || say '      ไม่ได้เลือก: เลือกทีหลังในหน้าสถานะได้'
 
-say '[3/5] Codex (แพ็กเกจ ChatGPT Plus / Pro)'
-if ! command -v codex >/dev/null 2>&1; then
-  if ask '      ยังไม่มี ติดตั้ง Codex ไหม'; then npm_global @openai/codex; fi
-fi
-if command -v codex >/dev/null 2>&1; then
-  if ! codex login status >/dev/null 2>&1; then
-    say '      ล็อกอิน ChatGPT (เลือก Sign in with ChatGPT)'
-    codex login </dev/tty || true
+say '[3/5] ติดตั้งและล็อกอิน AI ที่เลือก'
+for id in "${chosen[@]:-}"; do
+  [ -n "$id" ] || continue
+  for i in 0 1 2 3 4; do [ "${IDS[$i]}" = "$id" ] && break; done
+  say "      - ${LABELS[$i]}"
+  if ! has "$id"; then
+    if [ "$id" = ollama ]; then
+      if [ "$OS" = Darwin ] && has brew; then brew install ollama
+      else say '        ติดตั้ง Ollama จาก https://ollama.com/download แล้วกด "ตรวจใหม่" ในหน้าสถานะ'; continue; fi
+    else
+      npm_global "${PKGS[$i]}" || true
+    fi
   fi
-fi
+  has "$id" || { say "        ติดตั้ง ${LABELS[$i]} ไม่สำเร็จ: ลองใหม่ในหน้าสถานะ (ปุ่มติดตั้ง)"; continue; }
+  case "$id" in
+    claude)
+      if ! claude auth status 2>/dev/null | grep -Eq '"loggedIn":[[:space:]]*true'; then
+        say '        ล็อกอินด้วยบัญชี Claude ที่จ่ายรายเดือน (เบราว์เซอร์จะเปิด)'
+        claude auth login --claudeai </dev/tty || true
+      fi ;;
+    codex)
+      if ! codex login status >/dev/null 2>&1; then
+        say '        ล็อกอิน ChatGPT (เลือก Sign in with ChatGPT)'
+        codex login </dev/tty || true
+      fi ;;
+    gemini)
+      if [ ! -f "$HOME/.gemini/oauth_creds.json" ]; then
+        say '        Gemini จะเปิดขึ้นมา: เลือก Sign in with Google ล็อกอินในเบราว์เซอร์ แล้วพิมพ์ /quit เพื่อกลับมาที่นี่'
+        gemini </dev/tty || true
+      fi ;;
+    copilot)
+      if ask '        ล็อกอิน GitHub สำหรับ Copilot ตอนนี้ไหม (ถ้าเคยล็อกอินแล้วตอบ n)'; then copilot login </dev/tty || true; fi ;;
+    ollama)
+      if [ "$(ollama list 2>/dev/null | sed 1d | grep -c .)" = 0 ]; then
+        if ask '        ยังไม่มีโมเดล ดาวน์โหลด gemma3 (ประมาณ 3 GB อ่านรูปได้) ไหม'; then ollama pull gemma3 || true; fi
+      fi ;;
+  esac
+done
 
 say '[4/5] คำสั่ง homeday-ai-worker และให้เปิดเองทุกครั้งที่ล็อกอิน'
 npm_global "$ROOT" >/dev/null || fail 'ติดตั้งคำสั่ง homeday-ai-worker ไม่สำเร็จ ดูข้อความด้านบน'
+if [ "${#chosen[@]}" -gt 0 ]; then node "$ROOT/bin/homeday-ai-worker.mjs" engines "$(IFS=,; printf '%s' "${chosen[*]}")" >/dev/null; fi
 node "$ROOT/bin/homeday-ai-worker.mjs" install || fail 'ตั้งให้เปิดเองไม่สำเร็จ ดูข้อความด้านบน'
 # the command went into ~/.local/bin and that is not on this user's PATH: say how to add it
 if [ -e "$HOME/.local/bin/homeday-ai-worker" ]; then
@@ -80,10 +122,9 @@ if [ -e "$HOME/.local/bin/homeday-ai-worker" ]; then
   esac
 fi
 
-say '[5/5] เชื่อมกับระบบ'
-say '      เบราว์เซอร์จะเปิดหน้าอนุญาตของ My Homeday / Content OS ให้เอง: ล็อกอินด้วยบัญชีของคุณแล้วกด "อนุญาต"'
-say '      (ระบบที่ยังไม่ได้เชื่อมจะเปิดให้เองทุกครั้งที่เปิด worker ระบบที่ไม่ใช้ ปิดสวิตช์หรือลบในหน้าสถานะ)'
-sleep 4
+say '[5/5] เชื่อมกับเว็บ'
+say '      ในหน้าสถานะที่จะเปิดขึ้น ช่อง "เพิ่มระบบ": ใส่ที่อยู่เว็บที่รองรับ (เบราว์เซอร์จะเปิดหน้าอนุญาต) หรือวางคีย์ hdw1.… ที่เว็บนั้นให้มา'
+sleep 3
 node "$ROOT/bin/homeday-ai-worker.mjs" open >/dev/null 2>&1 || true
 say ''
 if [ "$OS" = Darwin ]; then

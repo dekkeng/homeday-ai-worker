@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 const args = process.argv.slice(2);
 if (args[0] === "--version") { console.log("0.72.1"); process.exit(0); }
+if (args[0] === "models") { console.log("Loaded cached credentials."); console.log(JSON.stringify([{ id: "auto" }, { modelId: "gemini-test-pro" }, { id: "bad name" }])); process.exit(0); }
 let stdin = "";
 process.stdin.on("data", (c) => (stdin += c));
 process.stdin.on("end", () => {

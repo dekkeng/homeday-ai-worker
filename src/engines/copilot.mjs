@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { WORK } from "../paths.mjs";
 import { urlsIn, verifyUrls } from "../sources.mjs";
-import { findBin, npmGlobalFile, onLines, run, runSync, wantsWeb } from "./common.mjs";
+import { cachedList, findBin, npmGlobalFile, onLines, run, runSync, wantsWeb } from "./common.mjs";
 
 /**
  * GitHub Copilot CLI (`copilot -p`) under the Copilot plan of the GitHub account it is signed in with (Free / Pro /
@@ -64,6 +64,17 @@ const EXT = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "im
 const MAX_ARG = 24_000;
 
 /** Runs one job (see claude.mjs for ctx and what it resolves). */
+/** The models Copilot CLI offers: the values `copilot help config` lists under `model`, read once per version. */
+export function suggestModels(bin, status) {
+  return cachedList(`copilot ${bin} ${status?.version || ""}`, () => {
+    const lines = String(runSync(bin, ["help", "config"], { env: env(), timeout: 20_000 }).stdout || "").split(/\r?\n/);
+    const at = lines.findIndex((line) => /^\s*`model`:/.test(line));
+    const names = [];
+    if (at >= 0) for (const line of lines.slice(at + 1)) { const m = line.match(/^\s+- "([^"]+)"/); if (!m) break; names.push(m[1]); }
+    return names;
+  });
+}
+
 export function runJob(bin, job, ctx) {
   return new Promise((resolve) => {
     const dir = join(WORK, `copilot-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);

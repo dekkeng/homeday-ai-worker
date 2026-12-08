@@ -37,6 +37,20 @@ export function npmGlobalFile(...parts) {
   return "";
 }
 
+const lists = new Map();
+/**
+ * A list of model names worth reading once per installed version (`key` names the CLI and its version): only
+ * names a model id can have, at most 40. An empty answer is not kept, so it is asked again at the next check.
+ */
+export function cachedList(key, make) {
+  if (lists.has(key)) return lists.get(key);
+  let list = [];
+  try { list = make() || []; } catch { list = []; }
+  list = [...new Set(list.map((name) => String(name ?? "").trim()).filter((name) => name && name.length <= 100 && /^[\w.:/@+-]+$/.test(name)))].slice(0, 40);
+  if (list.length) lists.set(key, list);
+  return list;
+}
+
 /** Reads a child's stdout line by line. */
 export function onLines(stream, handle) {
   let buffer = "";

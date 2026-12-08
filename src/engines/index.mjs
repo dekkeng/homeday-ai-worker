@@ -8,7 +8,8 @@ import * as ollama from "./ollama.mjs";
  * The engines a job can name ("engine" in PROTOCOL.md); a job without one runs on Claude Code. Each module gives:
  * ID, LABEL, PLAN (what pays for it), PACKAGE (npm, "" if not from npm), CAN (what its jobs may ask for: "web",
  * "input" = pictures/PDFs in, "image" = pictures out), LOGIN (args of its sign-in command, null if none), find(),
- * status(bin), runJob(bin, job, ctx) and optionally suggestModels(status) (model names for the settings).
+ * status(bin), runJob(bin, job, ctx) and optionally suggestModels(bin, status) (the model names it offers, for the
+ * settings; read here only for the engines switched on).
  */
 export const ENGINES = { claude, codex, gemini, copilot, ollama };
 
@@ -25,7 +26,9 @@ export function detect(enabled = null) {
     if (!bin) { found[id] = { ...base, bin: "", ready: false, status: null }; continue; }
     let status = null;
     try { status = engine.status(bin); } catch (error) { status = { version: "?", loggedIn: false, plan: "", method: "", warning: error.message, login: "" }; }
-    found[id] = { ...base, bin, signedIn: status?.loggedIn !== false && status?.loggedIn !== undefined, ready: on && (status?.loggedIn === true || status?.loggedIn === null), status };
+    let choices = [];
+    if (on && engine.suggestModels) try { choices = engine.suggestModels(bin, status) || []; } catch { choices = []; }
+    found[id] = { ...base, bin, choices, signedIn: status?.loggedIn !== false && status?.loggedIn !== undefined, ready: on && (status?.loggedIn === true || status?.loggedIn === null), status };
   }
   return found;
 }

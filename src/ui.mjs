@@ -90,7 +90,7 @@ export function stateOf() {
       account: e.status?.account || "", warning: e.status?.warning || "", login: ENGINES[e.id]?.LOGIN !== null,
       latest: latestOf(e.id), outdated: Boolean(e.bin && latestOf(e.id) && newer(latestOf(e.id), e.status?.version)), busy: busy.get(e.id) || "",
       models: { text: modelsOf(config)[e.id]?.text || "", image: modelsOf(config)[e.id]?.image || "" },
-      suggest: (() => { try { return ENGINES[e.id]?.suggestModels?.(e.status) || []; } catch { return []; } })(),
+      choices: e.choices || [],
     })),
     apps: config.connections.map((c) => {
       const seen = hub.apps.get(c.url);

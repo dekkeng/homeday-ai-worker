@@ -87,3 +87,15 @@ test("a Codex too old for the lock-down flags is told to update, not run without
     delete process.env.FAKE_CODEX_OLD;
   }
 });
+
+test("each AI offers its model names for the settings, read from its own CLI", () => {
+  const gemini = ENGINES.gemini.find();
+  assert.deepEqual(ENGINES.gemini.suggestModels(gemini, { version: "0.72.1" }), ["auto", "gemini-test-pro"]);
+  const copilot = ENGINES.copilot.find();
+  assert.deepEqual(ENGINES.copilot.suggestModels(copilot, { version: "1.0.122" }), ["claude-sonnet-test", "gpt-test"]);
+  assert.deepEqual(ENGINES.claude.suggestModels(), ["sonnet", "opus", "haiku"]);
+  assert.deepEqual(ENGINES.ollama.suggestModels("", { models: ["gemma3:latest"] }), ["gemma3:latest"]);
+  const found = detect(["gemini"]);
+  assert.deepEqual(found.gemini.choices, ["auto", "gemini-test-pro"]);
+  assert.deepEqual(found.copilot.choices || [], [], "not read for an AI switched off");
+});

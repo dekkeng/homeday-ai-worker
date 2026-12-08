@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { WORK } from "../paths.mjs";
 import { urlsIn, verifyUrls } from "../sources.mjs";
-import { findBin, npmGlobalFile, onLines, run, runSync, wantsWeb, withoutKeys } from "./common.mjs";
+import { cachedList, findBin, npmGlobalFile, onLines, run, runSync, wantsWeb, withoutKeys } from "./common.mjs";
 
 /**
  * Gemini CLI (`gemini -p`, headless) under the Google account it is signed in with (free tier, Google AI Pro / Ultra).
@@ -67,6 +67,15 @@ const POLICY = (web) => [
 ].join("\n");
 
 /** Runs one job (see claude.mjs for ctx and what it resolves). */
+/** The models Gemini CLI offers (`gemini models list -o json`, about 2 s), read once per version. */
+export function suggestModels(bin, status) {
+  return cachedList(`gemini ${bin} ${status?.version || ""}`, () => {
+    const out = String(runSync(bin, ["models", "list", "-o", "json"], { env: env(), cwd: tmpdir(), timeout: 20_000 }).stdout || "");
+    const list = JSON.parse(out.slice(out.indexOf("[")));
+    return Array.isArray(list) ? list.map((m) => m?.id || m?.modelId) : [];
+  });
+}
+
 export function runJob(bin, job, ctx) {
   return new Promise((resolve) => {
     const dir = join(WORK, `gemini-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);

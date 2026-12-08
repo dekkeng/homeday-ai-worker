@@ -15,7 +15,7 @@ export const DOWNLOAD = "https://ollama.com/download";
 export const CAN = ["input"];
 export const LOGIN = null;
 /** Model names to suggest in the settings: the ones pulled on this computer (a job without one gets the first). */
-export const suggestModels = (status) => status?.models || [];
+export const suggestModels = (_bin, status) => status?.models || [];
 
 export const base = () => {
   const host = String(process.env.OLLAMA_HOST || "127.0.0.1:11434").replace(/\/+$/, "");

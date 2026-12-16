@@ -16,7 +16,7 @@ test("catalog slot stays local, has one independent lease, and returns only to t
   const previous = process.env.HOMEDAY_AI_WORKER_HOME;
   process.env.HOMEDAY_AI_WORKER_HOME = dir;
   try {
-    const { catalogBusy, catalogSlot, runCatalog } =
+    const { catalogBusy, catalogSlot, runCatalog, runPublicCatalog } =
       await import("../src/catalog.mjs");
     const conn = {
       url: "https://rtc.homeday.co.th/api/ai-worker",
@@ -67,6 +67,28 @@ test("catalog slot stays local, has one independent lease, and returns only to t
         { action: "finish", id: 9, lease: "test-lease", error },
       ],
     ]);
+    const script = join(dir, "adapter.cjs");
+    writeFileSync(
+      script,
+      'exports.fetchCrawlPage=async url=>({url,type:"text/html",html:"sample",status:200});',
+    );
+    const local = { offer: { scriptFree: true }, script };
+    await runPublicCatalog(conn, local, {
+      ...job,
+      browser: false,
+      domain: "example.org",
+    });
+    assert.equal(requests.length, 1);
+    await runPublicCatalog(conn, local, {
+      ...job,
+      browser: false,
+      domain: "propertyhub.in.th",
+      url: "https://propertyhub.in.th/catalog",
+    });
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1][1].page.html, "sample");
+    assert.equal(requests[1][1].lease, job.lease);
+    assert.equal(catalogBusy(), false);
   } finally {
     global.fetch = original;
     if (previous === undefined) delete process.env.HOMEDAY_AI_WORKER_HOME;

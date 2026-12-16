@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 // Optional, independent browser slot. Only an explicitly configured local bridge
 // may receive jobs. Never accept an executable, path or browser profile from the app.
 import {
@@ -19,7 +20,9 @@ const endpoint = "https://rtc.homeday.co.th/api/ai-worker";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let busy = false,
   lastWake = 0;
-export const catalogBusy = () => busy;
+let scriptBusy = false;
+const require = createRequire(import.meta.url);
+export const catalogBusy = () => busy || scriptBusy;
 export function catalogSlot(connection, draining = false) {
   if (connection.url !== endpoint || process.platform !== "win32") return null;
   try {
@@ -35,7 +38,22 @@ export function catalogSlot(connection, draining = false) {
       "chrome.exe",
     );
     if (!existsSync(exe)) return null;
-    return { profile, exe, offer: { version: 1, free: !busy && !draining } };
+    const script = join(
+      process.env.LOCALAPPDATA,
+      "Homeday",
+      "RTCWorker",
+      "public-http.cjs",
+    );
+    return {
+      profile,
+      exe,
+      script,
+      offer: {
+        version: 1,
+        free: !busy && !draining,
+        scriptFree: !scriptBusy && !draining && existsSync(script),
+      },
+    };
   } catch {
     return null;
   }
@@ -115,5 +133,51 @@ export async function runCatalog(connection, slot, job) {
         unlinkSync(file);
       } catch {}
     busy = false;
+  }
+}
+export async function runPublicCatalog(connection, slot, job) {
+  if (
+    scriptBusy ||
+    connection.url !== endpoint ||
+    !slot?.offer.scriptFree ||
+    !job ||
+    !Number.isSafeInteger(job.id) ||
+    !job.lease ||
+    job.browser !== false ||
+    !["propertyhub.in.th", "zmyhome.com"].includes(job.domain)
+  )
+    return;
+  scriptBusy = true;
+  try {
+    const { fetchCrawlPage, CrawlError } = require(slot.script);
+    let result;
+    try {
+      const { url, status, type, html } = await fetchCrawlPage(
+        job.url,
+        job.domain,
+      );
+      result = { page: { url, status, type, html } };
+    } catch (e) {
+      const code = e instanceof CrawlError ? e.code : "retry";
+      result = {
+        error: {
+          code: ["retry", "blocked"].includes(code) ? code : "failed",
+          httpStatus: e.httpStatus,
+          message:
+            e instanceof CrawlError ? e.message.slice(0, 500) : "เชื่อมต่อเว็บไม่ได้",
+        },
+      };
+    }
+    await call(
+      { ...connection, url: "https://rtc.homeday.co.th/api/crawler-worker" },
+      "finish",
+      { id: job.id, lease: job.lease, ...result },
+    );
+    if (result.error)
+      log("RTC " + job.domain + " #" + job.id + " " + result.error.code);
+  } catch {
+    log("RTC ส่งผลหน้าเว็บไม่สำเร็จ รอรับงานใหม่");
+  } finally {
+    scriptBusy = false;
   }
 }

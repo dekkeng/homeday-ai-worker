@@ -1,4 +1,4 @@
-import { catalogBusy, catalogSlot, runCatalog } from "./catalog.mjs";
+import { catalogBusy, catalogSlot, runCatalog, runPublicCatalog } from "./catalog.mjs";
 import { EventEmitter } from "node:events";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -237,7 +237,14 @@ export async function startWorker({ stop, lock = true } = {}) {
         const free = draining() ? 0 : Math.max(0, concurrency - running.size);
         const slot = catalogSlot(connection, draining());
         const reply = await call(connection, "poll", { free: Object.values(engines).some((e) => e.ready) ? free : 0, running: mine, info: { ...info, poll: Math.round(every / 1000) }, ...(slot ? { catalog: slot.offer } : {}) });
-        if (slot && reply.catalog?.version === 1) void runCatalog(connection, slot, reply.catalog.job);
+        if (slot && reply.catalog?.version === 1) {
+          void runCatalog(connection, slot, reply.catalog.job);
+          if (reply.catalog.script && slot.offer.scriptFree) {
+            void runPublicCatalog(connection, slot, reply.catalog.script).finally(() => {
+              state.nextAt = Math.min(state.nextAt, Date.now() + 1000);
+            });
+          }
+        }
         state.failures = 0;
         const now = reply.limitedUntil && new Date(reply.limitedUntil) > new Date() ? "limited" : reply.status || "active";
         hub.apps.set(connection.url, { status: now, message: "", lastOkAt: Date.now(), limitedUntil: now === "limited" ? reply.limitedUntil : null });

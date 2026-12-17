@@ -127,6 +127,28 @@ plan's usage limit was hit: the app should pause that computer until then and us
 `sources` are the addresses the web tools actually returned (Claude Code), or, for an engine that does not say,
 the addresses the answer cites that the worker opened successfully. An app citing listings should accept only those.
 
+### `lookup`: a deed search on LandsMaps (worker 1.3)
+
+Not AI work: for an app whose server cannot reach LandsMaps (กรมที่ดิน), which refuses servers outside Thailand. A
+computer takes these only after its owner switches "ค้นโฉนดบน LandsMaps" on. It then says `info.lookup: "landsmaps"` and adds
+`"lookup": { "kinds": ["landsmaps"], "free": true }` to each `poll` (`free: false` while one runs; one at a time). When free, the
+answer to the poll may carry one:
+
+```json
+{ "lookup": { "id": "5f0c…", "kind": "landsmaps", "province": "ระยอง", "district": "เมืองระยอง", "deedNo": "42987", "image": true } }
+```
+
+The worker searches the public page in a browser of its own (unseen, empty profile) and answers within about 45 seconds:
+
+```json
+{ "action": "lookup", "id": "5f0c…", "status": "found", "fields": { "01": "xxxx87", "08": "0 ไร่ 0 งาน 29.8 ตารางวา" }, "image": "<base64 JPEG>" }
+```
+
+`status` is `found` (`fields` by the page's own label keys, `Info.label.<key>`), `not_found`, or with a `message` `invalid`, `failed`
+or `limited`. LandsMaps allows 20 searches a day to people who are not registered: after `limited` the worker polls with
+`"free": false, "limitedUntil": "<ISO time>"` until the next day in Thailand. Do not spend them on batches. The app names only the place and the number: the address and the steps are fixed in the worker, which refuses
+anything else. No plan is used, so an app may hand one computer the lookups of its whole team.
+
 ## What an app keeps
 
 - connections: id, owner (user), name (from `info.name`), token hash, status (active/revoked), info, last seen,

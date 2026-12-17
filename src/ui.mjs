@@ -18,6 +18,7 @@ import { forgetService, install, installed, uninstall } from "./service.mjs";
 import { uninstallAll } from "./uninstall.mjs";
 import { autoUpdate, checkNow, isDev, updater } from "./update.mjs";
 import { hub } from "./worker.mjs";
+import { findBrowser, lookupOffer } from "./landsmaps.mjs";
 import { PAGE } from "./ui-page.mjs";
 
 /*
@@ -78,6 +79,7 @@ export function stateOf() {
     paused: config.paused,
     concurrency: concurrencyOf(config),
     autoConnect: autoConnects(config),
+    landsmaps: { on: config.landsmaps === true, browser: Boolean(findBrowser()), limitedUntil: lookupOffer(config, false)?.limitedUntil || null },
     autostart,
     platform: process.platform,
     update: {
@@ -241,6 +243,12 @@ async function act(body) {
     case "clear-job": { if (!clearJob(String(body.key || ""))) throw new Error("ไม่พบงานนี้ (อาจถูกล้างไปแล้ว)"); return say("ลบงานออกจากประวัติแล้ว"); }
     case "clear-jobs": { const n = clearAllJobs(); log(`ล้างประวัติงานทั้งหมดจากหน้าสถานะ (${n} งาน)`); return say(n ? `ล้างประวัติงานแล้ว ${n} งาน` : "ไม่มีประวัติงานให้ล้าง"); }
     case "redetect": hub.redetect(); return say("ตรวจ AI บนเครื่องนี้ใหม่แล้ว");
+    case "landsmaps": {
+      if (body.value && !findBrowser()) throw new Error("ต้องมี Chrome หรือ Edge บนเครื่องนี้ก่อน");
+      setSettings({ landsmaps: Boolean(body.value) });
+      log(body.value ? "เปิดรับงานค้นโฉนดบน LandsMaps" : "ปิดรับงานค้นโฉนดบน LandsMaps");
+      return say(body.value ? "เครื่องนี้รับงานค้นโฉนดบน LandsMaps แล้ว" : "ไม่รับงานค้นโฉนดแล้ว");
+    }
     case "check-update": return say(await checkNow());
     case "update-now": return say(await checkNow({ apply: true }));
     case "autoupdate": setSettings({ autoUpdate: Boolean(body.value) }); return say(body.value ? "อัปเดตอัตโนมัติเมื่อมีเวอร์ชันใหม่" : "ปิดอัปเดตอัตโนมัติแล้ว (กดอัปเดตเองในหน้านี้ได้)");

@@ -5,7 +5,7 @@ import { host } from "./log.mjs";
 /*
  * config.json:
  *   { "connections": [{ "url", "token", "name", "enabled", "addedAt", "pollSeconds" (how often to ask that app for work, 10 when left out) }], "concurrency": 1–4, "paused": false,
- *     "autoUpdate": true, "autoConnect": true (both when left out),
+ *     "autoUpdate": true, "autoConnect": true (both when left out), "landsmaps": true (takes deed lookups, off when left out),
  *     "engines": ["claude", "codex", …] (the AIs this computer may use; every one found when left out),
  *     "defaults": { "text": { "engine": "claude", "model": "opus" }, "image": { … }, "video": { … } } (the AI and model a
  *     job of that kind runs on when its app names no AI; none set = the first AI ready for it) }
@@ -113,6 +113,7 @@ export function setSettings(patch) {
   const next = { ...readConfig() };
   if ("paused" in patch) next.paused = Boolean(patch.paused);
   if ("autoConnect" in patch) next.autoConnect = Boolean(patch.autoConnect);
+  if ("landsmaps" in patch) next.landsmaps = Boolean(patch.landsmaps);
   if ("autoUpdate" in patch) next.autoUpdate = Boolean(patch.autoUpdate);
   if ("engines" in patch) next.engines = [...new Set((Array.isArray(patch.engines) ? patch.engines : String(patch.engines).split(",")).map((e) => String(e).trim()).filter(Boolean))];
   if ("default" in patch) {

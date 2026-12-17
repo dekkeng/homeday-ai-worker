@@ -4,6 +4,7 @@ import { hostname } from "node:os";
 import { call } from "./client.mjs";
 import { chooseEngine, concurrencyOf, defaultsOf, enginesOf, ensureConfig, needsOf, pollSecondsOf, readConfig, workingConnections } from "./config.mjs";
 import { ENGINES, detect } from "./engines/index.mjs";
+import { lookupBusy, lookupOffer, runLookup, takesLookups } from "./landsmaps.mjs";
 import { LIMIT_RE, resetTime } from "./limits.mjs";
 import { addJob, housekeep } from "./history.mjs";
 import { host, log } from "./log.mjs";
@@ -88,6 +89,7 @@ function infoOf(engines, concurrency) {
     // the models each AI offers here (Claude Code's aliases, Codex's account list, Gemini, Copilot, Ollama's pulled models): the app can offer them
     models: Object.fromEntries(ready.map((e) => [e.id, modelList(e)]).filter(([, list]) => list)),
     concurrency,
+    ...(takesLookups(readConfig()) ? { lookup: "landsmaps" } : {}),
     os: process.platform,
   };
 }
@@ -191,7 +193,7 @@ export async function startWorker({ stop, lock = true } = {}) {
 
   while (!stop?.aborted) {
     // updates itself from GitHub releases (src/update.mjs); not in tests (stop)
-    if (!stop) updateTick({ idle: running.size === 0, restart: quit });
+    if (!stop) updateTick({ idle: running.size === 0 && !lookupBusy(), restart: quit });
     // the log keeps 24 hours, the jobs 7 days (src/history.mjs)
     const gone = housekeep();
     if (gone) { log(`ล้างประวัติงานที่เก่ากว่า 7 วันแล้ว ${gone} งาน`); changed(); }
@@ -202,7 +204,8 @@ export async function startWorker({ stop, lock = true } = {}) {
       hub.redetect();
       if (describe() !== before) log(`เปลี่ยนแปลง: ${describe()}`);
     }
-    if (!Object.values(engines).some((e) => e.ready)) {
+    const anyAi = Object.values(engines).some((e) => e.ready);
+    if (!anyAi && !takesLookups(readConfig())) {
       if (shown !== "none") { shown = "none"; log("ยังไม่มี AI ตัวไหนพร้อม: เปิดหน้าสถานะ (homeday-ai-worker open) แล้วเลือก ติดตั้ง และล็อกอิน AI ที่จะใช้"); }
       // checked again soon: the status page's buttons sign in, and redetect() wakes this up
       for (let i = 0; i < (stop ? 2 : 15) && !Object.values(engines).some((e) => e.ready) && JSON.stringify(enginesOf(readConfig())) === chosen; i++) await sleep(stop ? 100 : 1000);
@@ -233,8 +236,11 @@ export async function startWorker({ stop, lock = true } = {}) {
       const label = connection.name || host(connection.url);
       try {
         const mine = [...running.keys()].filter((key) => key.startsWith(`${connection.url}#`)).map((key) => Number(key.slice(connection.url.length + 1)));
-        const free = draining() ? 0 : Math.max(0, concurrency - running.size);
-        const reply = await call(connection, "poll", { free, running: mine, info: { ...info, poll: Math.round(every / 1000) } });
+        const free = draining() || !anyAi ? 0 : Math.max(0, concurrency - running.size);
+        const lookup = lookupOffer(config, draining());
+        const reply = await call(connection, "poll", { free, running: mine, info: { ...info, poll: Math.round(every / 1000) }, ...(lookup ? { lookup } : {}) });
+        // a deed lookup (landsmaps.mjs) runs beside the AI jobs; ask again right after, more may be waiting
+        if (lookup?.free && reply.lookup) void runLookup(connection, reply.lookup).then((did) => { if (did) state.nextAt = Math.min(state.nextAt, Date.now() + 500); });
         state.failures = 0;
         const now = reply.limitedUntil && new Date(reply.limitedUntil) > new Date() ? "limited" : reply.status || "active";
         hub.apps.set(connection.url, { status: now, message: "", lastOkAt: Date.now(), limitedUntil: now === "limited" ? reply.limitedUntil : null });

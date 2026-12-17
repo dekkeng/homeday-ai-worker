@@ -1,3 +1,4 @@
+import { catalogBusy, catalogSlot, runCatalog, runPublicCatalog } from "./catalog.mjs";
 import { EventEmitter } from "node:events";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -193,7 +194,7 @@ export async function startWorker({ stop, lock = true } = {}) {
 
   while (!stop?.aborted) {
     // updates itself from GitHub releases (src/update.mjs); not in tests (stop)
-    if (!stop) updateTick({ idle: running.size === 0 && !lookupBusy(), restart: quit });
+    if (!stop) updateTick({ idle: running.size === 0 && !lookupBusy() && !catalogBusy(), restart: quit });
     // the log keeps 24 hours, the jobs 7 days (src/history.mjs)
     const gone = housekeep();
     if (gone) { log(`ล้างประวัติงานที่เก่ากว่า 7 วันแล้ว ${gone} งาน`); changed(); }
@@ -205,7 +206,7 @@ export async function startWorker({ stop, lock = true } = {}) {
       if (describe() !== before) log(`เปลี่ยนแปลง: ${describe()}`);
     }
     const anyAi = Object.values(engines).some((e) => e.ready);
-    if (!anyAi && !takesLookups(readConfig())) {
+    if (!anyAi && !takesLookups(readConfig()) && !workingConnections(readConfig()).some((c) => catalogSlot(c))) {
       if (shown !== "none") { shown = "none"; log("ยังไม่มี AI ตัวไหนพร้อม: เปิดหน้าสถานะ (homeday-ai-worker open) แล้วเลือก ติดตั้ง และล็อกอิน AI ที่จะใช้"); }
       // checked again soon: the status page's buttons sign in, and redetect() wakes this up
       for (let i = 0; i < (stop ? 2 : 15) && !Object.values(engines).some((e) => e.ready) && JSON.stringify(enginesOf(readConfig())) === chosen; i++) await sleep(stop ? 100 : 1000);
@@ -238,9 +239,18 @@ export async function startWorker({ stop, lock = true } = {}) {
         const mine = [...running.keys()].filter((key) => key.startsWith(`${connection.url}#`)).map((key) => Number(key.slice(connection.url.length + 1)));
         const free = draining() || !anyAi ? 0 : Math.max(0, concurrency - running.size);
         const lookup = lookupOffer(config, draining());
-        const reply = await call(connection, "poll", { free, running: mine, info: { ...info, poll: Math.round(every / 1000) }, ...(lookup ? { lookup } : {}) });
+        const slot = catalogSlot(connection, draining());
+        const reply = await call(connection, "poll", { free, running: mine, info: { ...info, poll: Math.round(every / 1000) }, ...(lookup ? { lookup } : {}), ...(slot ? { catalog: slot.offer } : {}) });
         // a deed lookup (landsmaps.mjs) runs beside the AI jobs; ask again right after, more may be waiting
         if (lookup?.free && reply.lookup) void runLookup(connection, reply.lookup).then((did) => { if (did) state.nextAt = Math.min(state.nextAt, Date.now() + 500); });
+        if (slot && reply.catalog?.version === 1) {
+          void runCatalog(connection, slot, reply.catalog.job);
+          if (reply.catalog.script && slot.offer.scriptFree) {
+            void runPublicCatalog(connection, slot, reply.catalog.script).finally(() => {
+              state.nextAt = Math.min(state.nextAt, Date.now() + 1000);
+            });
+          }
+        }
         state.failures = 0;
         const now = reply.limitedUntil && new Date(reply.limitedUntil) > new Date() ? "limited" : reply.status || "active";
         hub.apps.set(connection.url, { status: now, message: "", lastOkAt: Date.now(), limitedUntil: now === "limited" ? reply.limitedUntil : null });

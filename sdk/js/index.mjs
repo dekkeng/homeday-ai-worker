@@ -224,7 +224,7 @@ export class AiWorker {
     return { status: 200, body: { token, name: this.name, account: saved.userLabel || "" } };
   }
 
-  async #poll(conn, { free = 0, running = [], info: raw = {} }) {
+  async #poll(conn, { free = 0, running = [], info: raw = {}, retry = false }) {
     const t = now();
     const info = cleanInfo(raw);
     await this.store.updateConnection(conn.id, { seenAt: t, info, name: String(info.name || conn.name).slice(0, 100) });
@@ -237,6 +237,8 @@ export class AiWorker {
     for (const job of await this.store.runningJobs(conn.id)) {
       if (t - (job.beatAt || job.claimedAt) > this.heartbeatMs) await this.store.updateJob(job.id, { status: "failed", error: "the computer stopped answering", finishedAt: t }, "running");
     }
+    // The computer's owner says the plan's limit came back early: hand work again (a job that hits it pauses anew).
+    if (retry === true && conn.limitedUntil > t) { await this.store.updateConnection(conn.id, { limitedUntil: 0, limitMessage: "" }); conn = { ...conn, limitedUntil: 0 }; }
     if (conn.limitedUntil > t) return { status: "limited", limitedUntil: new Date(conn.limitedUntil).toISOString(), jobs: [], stop };
     const engines = workerEngines(info);
     const jobs = [];

@@ -183,6 +183,13 @@ async function act(body) {
       if (!hub.pollNow(app.url)) throw new Error(`${app.name}: ยังไม่ได้เชื่อม หรือปิดรับงานอยู่`);
       return say(`กำลังถามหางานจาก ${app.name}…`);
     }
+    case "retry-limit": {
+      // one app, or (no url) every app paused for the plan's limit
+      if (body.url && !app) throw new Error("ไม่พบระบบนี้");
+      const asked = (app ? [app] : readConfig().connections).filter((c) => hub.retryLimit(c.url));
+      if (!asked.length) throw new Error(app ? `${app.name}: ไม่ได้พักเพราะโควตาอยู่` : "ไม่มีระบบไหนพักเพราะโควตาอยู่");
+      return say(`กำลังให้ ${asked.map((c) => c.name).join(", ")} ส่งงานต่อ… (ถ้าโควตายังไม่กลับมา จะพักใหม่เอง)`);
+    }
     case "remove": {
       if (!app) throw new Error("ไม่พบระบบนี้");
       removeConnection(app.url);

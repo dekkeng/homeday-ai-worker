@@ -217,6 +217,11 @@ class AiWorker
         foreach ($this->rows("SELECT id FROM hdw_jobs WHERE status = 'running' AND claimed_by = ?", [$conn['id']]) as $j) {
             if ($t - ($j['beat_at'] ?? $j['claimed_at'] ?? $t) > $this->heartbeat) $this->updateJob($j['id'], ['status' => 'failed', 'error' => 'the computer stopped answering', 'finished_at' => $t], 'running');
         }
+        // the computer's owner says the plan's limit came back early: hand work again (a job that hits it pauses anew)
+        if (($b['retry'] ?? false) === true && ($conn['limited_until'] ?? 0) > $t) {
+            $this->updateConnection($conn['id'], ['limited_until' => 0]);
+            $conn['limited_until'] = 0;
+        }
         if (($conn['limited_until'] ?? 0) > $t) return ['status' => 'limited', 'limitedUntil' => gmdate('Y-m-d\TH:i:s\Z', (int) $conn['limited_until']), 'jobs' => [], 'stop' => $stop];
         $engines = array_values(array_filter(explode(',', (string) ($info['engines'] ?? ''))));
         $canMap = is_array($info['can'] ?? null) ? $info['can'] : null;

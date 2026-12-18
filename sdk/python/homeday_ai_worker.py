@@ -297,6 +297,10 @@ class AiWorker:
         for job in self.store.running_jobs(conn["id"]):
             if t - (job.get("beat_at") or job.get("claimed_at") or t) > self.heartbeat:
                 self.store.update_job(job["id"], {"status": "failed", "error": "the computer stopped answering", "finished_at": t}, "running")
+        # the computer's owner says the plan's limit came back early: hand work again (a job that hits it pauses anew)
+        if body.get("retry") is True and (conn.get("limited_until") or 0) > t:
+            self.store.update_connection(conn["id"], {"limited_until": 0})
+            conn = {**conn, "limited_until": 0}
         if (conn.get("limited_until") or 0) > t:
             return {"status": "limited", "limitedUntil": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(conn["limited_until"])), "jobs": [], "stop": stop}
         engines = [e for e in str(info.get("engines") or "").split(",") if e]

@@ -99,6 +99,10 @@ say which ran. `info.defaults` shows the AI set per kind. An older worker gets t
 `stop` lists running ids the app no longer wants (cancelled, or it fell back to its API): the worker kills them.
 `limitedUntil` set in the future = the app thinks the plan's limit is reached and hands no work until then.
 
+`retry: true` in a poll (worker 1.2.5+, sent once): the computer's owner says the limit came back early. The app clears
+that computer's `limitedUntil` and answers this same poll as usual, with jobs. If the limit is not back, the next job's
+`finish` has `limited: true` again and the pause starts anew. An app that ignores `retry` keeps its pause.
+
 ### `input`: a job's pictures and PDFs
 
 `{"action": "input", "id": 43}` → `{"content": [blocks]}`. Blocks are Claude content blocks:

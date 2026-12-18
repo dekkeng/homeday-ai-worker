@@ -10,6 +10,7 @@
  *   homeday-ai-worker default [text|image|video] [ai|auto] [model]
  *                                      the AI and model a job of that kind runs on when its app names no AI (no args: list)
  *   homeday-ai-worker poll <n> <every>  how often to ask that app for work: 10s (default) … 5m, 1h, 1d
+ *   homeday-ai-worker retry [n]        the plan's limit came back early: take work again now (no n: every paused app)
  *   homeday-ai-worker list             the apps on this computer
  *   homeday-ai-worker remove <n>       remove one (number from list, name or address)
  *   homeday-ai-worker status           engines found, sign-in, each app's answer, auto-start
@@ -179,11 +180,21 @@ async function main() {
     try { setSettings({ default: { kind, engine, model } }); } catch (error) { return say(error.message); }
     return show();
   }
-  if (command === "poll") {
-    const [which = "", every = ""] = args.map((a) => a.trim());
+  const appOf = (which) => {
     const { connections } = readConfig();
     const n = Number(which);
-    const app = Number.isInteger(n) && n >= 1 ? connections[n - 1] : connections.find((c) => c.name === which || c.url === which || host(c.url) === which);
+    return Number.isInteger(n) && n >= 1 ? connections[n - 1] : connections.find((c) => c.name === which || c.url === which || host(c.url) === which);
+  };
+  if (command === "retry") {
+    const which = args.join(" ").trim();
+    const app = which ? appOf(which) : null;
+    if (which && !app) return say("ใช้: homeday-ai-worker retry [เลขจาก list | ชื่อ | ที่อยู่]   ไม่ใส่ = ทุกระบบที่พักเพราะโควตา");
+    if (!runningPid()) return say("worker ยังไม่ได้ทำงาน: homeday-ai-worker open");
+    try { return say(await askRunning({ do: "retry-limit", ...(app ? { url: app.url } : {}) })); } catch (error) { return say(error.message); }
+  }
+  if (command === "poll") {
+    const [which = "", every = ""] = args.map((a) => a.trim());
+    const app = appOf(which);
     if (!app) return say("ใช้: homeday-ai-worker poll <เลขจาก list | ชื่อ | ที่อยู่> <ทุกกี่วิ เช่น 10s, 5m, 1h, 1d>");
     if (!every) return say(`${app.name}: ถามหางานทุก ${intervalText(pollSecondsOf(app))}`);
     const seconds = parseInterval(every);

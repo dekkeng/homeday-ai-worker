@@ -20,7 +20,7 @@ const { setQuiet } = await import("../src/log.mjs");
 const { linkViaBrowser } = await import("../src/link.mjs");
 const { addConnection } = await import("../src/config.mjs");
 const { parseKey } = await import("../src/key.mjs");
-const { startWorker } = await import("../src/worker.mjs");
+const { hub, startWorker } = await import("../src/worker.mjs");
 const { AiWorker, AiWorkerError, SqliteStore, MemoryStore } = await import("../sdk/js/index.mjs");
 setQuiet(true);
 setSettings({ engines: ["claude", "codex"] });
@@ -34,6 +34,19 @@ const browser = (decision = "allow") => async (url) => {
   assert.equal(res.status, 302, `allow page answered ${res.status}`);
   await fetch(res.headers.get("location"));
 };
+
+/** The plan's limit pauses the app; "try again now" on the worker ends the pause at once. `ask(prompt)` → the error's code, or "". */
+async function limitComesBack(ask, url) {
+  const until = async (status) => { for (let i = 0; hub.apps.get(url)?.status !== status; i++) { assert.ok(i < 150, `never ${status}`); await new Promise((r) => setTimeout(r, 100)); } };
+  await until("active");
+  assert.equal(hub.retryLimit(url), false, "not paused: nothing to do");
+  assert.equal(await ask("LIMIT"), "limited");
+  await until("limited");
+  assert.equal(await ask("while paused"), "no_worker");
+  assert.equal(hub.retryLimit(url), true);
+  await until("active");
+  assert.equal(await ask("after the limit came back"), "");
+}
 
 const stop = new AbortController();
 const working = startWorker({ stop: stop.signal, lock: false });
@@ -80,6 +93,7 @@ test("JavaScript SDK: link through the allow page, run jobs on any engine, pictu
     assert.equal(computer.name.length > 0, true);
     assert.equal(computer.online, true);
     assert.deepEqual(computer.engines, ["claude", "codex"]);
+    await limitComesBack((prompt) => ai.run({ user: "u1", prompt, engine: "claude" }, { wait: prompt === "while paused" ? 1500 : 15_000, every: 100 }).then(() => "", (e) => e.code), `${base}/api/ai-worker`);
   } finally {
     server.close();
   }
@@ -120,6 +134,7 @@ test("Python SDK: the example app links and runs a job on the worker", { skip: !
     assert.match(res.output, /blocks=text/);
     const none = await (await fetch(`${base}/ask`, { method: "POST", body: JSON.stringify({ prompt: "x", engine: "ollama" }) })).json();
     assert.equal(none.code, "no_worker");
+    await limitComesBack(async (prompt) => (await (await fetch(`${base}/ask`, { method: "POST", body: JSON.stringify({ prompt, engine: "claude" }) })).json()).code || "", entry.url);
   } finally {
     child.kill();
   }

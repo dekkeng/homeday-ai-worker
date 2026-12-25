@@ -21,7 +21,7 @@ setQuiet(true);
 const TOKEN = "hdw_test_token_0123456789abcdef";
 
 /** A fake app: hands out the given jobs once, serves their input, records what comes back. */
-function fakeApp(jobs, inputs = {}) {
+function fakeApp(jobs, inputs = {}, until = "") {
   const calls = [];
   const finished = new Map();
   let handed = false;
@@ -38,6 +38,7 @@ function fakeApp(jobs, inputs = {}) {
       if (msg.action === "poll") {
         const give = !handed && msg.free > 0 ? jobs : [];
         if (give.length) handed = true;
+        if (until) return send(200, { status: "limited", limitedUntil: until, jobs: [], stop: [] });
         return send(200, { status: "active", jobs: give, stop: [] });
       }
       if (msg.action === "input") return send(200, { content: inputs[msg.id] || [] });
@@ -153,6 +154,31 @@ test("asks an app for work at its own interval: at start, right after its last j
     assert.equal(hub.pollNow(app.url), true);
     await wait(1500);
     assert.equal(polls().length, 3, "asked now");
+  } finally {
+    stop.abort();
+    await worker;
+    app.close();
+  }
+});
+
+test("try again now, on an app that does not know it: sent once, and the page says the pause stays", async () => {
+  const app = await fakeApp([], {}, new Date(Date.now() + 3_600_000).toISOString());
+  addConnection({ url: app.url, token: TOKEN, name: "Old app" });
+  const stop = new AbortController();
+  const worker = startWorker({ stop: stop.signal, lock: false });
+  const until = async (what) => { for (let i = 0; !what(); i++) { assert.ok(i < 100, String(what)); await wait(100); } };
+  try {
+    await until(() => hub.apps.get(app.url)?.status === "limited");
+    assert.equal(hub.apps.get(app.url).message, "");
+    assert.equal(hub.retryLimit(app.url), true);
+    await until(() => hub.apps.get(app.url).message);
+    updateConnection(app.url, { pollSeconds: 5 });
+    const polls = () => app.calls.filter((c) => c.action === "poll");
+    const seen = polls().length;
+    hub.pollNow(app.url);
+    await until(() => polls().length > seen);
+    assert.deepEqual(polls().filter((c) => "retry" in c).map((c) => c.retry), [true]);
+    assert.match(hub.apps.get(app.url).message, /ยังไม่รองรับ/);
   } finally {
     stop.abort();
     await worker;

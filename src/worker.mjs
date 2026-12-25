@@ -37,6 +37,8 @@ export const hub = Object.assign(new EventEmitter(), {
   pollNow: (_url) => false,
   /** When the worker asks this app next (ms), 0 if not planned. */
   nextPoll: (_url) => 0,
+  /** Asks this app, at once, to end its pause for the plan's limit (the limit came back early). false = it is not paused. */
+  retryLimit: (_url) => false,
 });
 const changed = () => hub.emit("change");
 
@@ -185,6 +187,12 @@ export async function startWorker({ stop, lock = true } = {}) {
   const states = new Map();
   hub.pollNow = (url) => { const state = states.get(url); if (!state) return false; state.nextAt = 0; return true; };
   hub.nextPoll = (url) => states.get(url)?.nextAt || 0;
+  hub.retryLimit = (url) => {
+    const state = states.get(url);
+    if (!state || hub.apps.get(url)?.status !== "limited") return false;
+    Object.assign(state, { retry: true, nextAt: 0 });
+    return true;
+  };
   const busyWith = (url) => [...running.keys()].some((key) => key.startsWith(`${url}#`));
   let shown = null;
   const quit = () => { log("ปิด worker"); for (const run of running.values()) run?.kill?.("ปิด worker"); hub.emit("quit"); setTimeout(() => process.exit(0), 300); };
@@ -227,7 +235,7 @@ export async function startWorker({ stop, lock = true } = {}) {
     const info = infoOf(engines, concurrency);
     for (const connection of list) {
       const state = states.get(connection.url) || { nextAt: 0, failures: 0, last: "", token: "" };
-      if (state.token !== connection.token) Object.assign(state, { nextAt: 0, failures: 0, last: "", token: connection.token });
+      if (state.token !== connection.token) Object.assign(state, { nextAt: 0, failures: 0, last: "", token: connection.token, retry: false, refused: false });
       states.set(connection.url, state);
       // a new interval counts from the last time this app was asked
       const every = pollMsOf(connection);
@@ -235,12 +243,14 @@ export async function startWorker({ stop, lock = true } = {}) {
       if (Date.now() < state.nextAt) continue;
       state.askedAt = Date.now();
       const label = connection.name || host(connection.url);
+      // kept until an answer came back, so a failed call does not lose it
+      const retry = Boolean(state.retry);
       try {
         const mine = [...running.keys()].filter((key) => key.startsWith(`${connection.url}#`)).map((key) => Number(key.slice(connection.url.length + 1)));
         const free = draining() || !anyAi ? 0 : Math.max(0, concurrency - running.size);
         const lookup = lookupOffer(config, draining());
         const slot = catalogSlot(connection, draining());
-        const reply = await call(connection, "poll", { free, running: mine, info: { ...info, poll: Math.round(every / 1000) }, ...(lookup ? { lookup } : {}), ...(slot ? { catalog: slot.offer } : {}) });
+        const reply = await call(connection, "poll", { free, running: mine, info: { ...info, poll: Math.round(every / 1000) }, ...(retry ? { retry: true } : {}), ...(lookup ? { lookup } : {}), ...(slot ? { catalog: slot.offer } : {}) });
         // a deed lookup (landsmaps.mjs) runs beside the AI jobs; ask again right after, more may be waiting
         if (lookup?.free && reply.lookup) void runLookup(connection, reply.lookup).then((did) => { if (did) state.nextAt = Math.min(state.nextAt, Date.now() + 500); });
         if (slot && reply.catalog?.version === 1) {
@@ -253,7 +263,14 @@ export async function startWorker({ stop, lock = true } = {}) {
         }
         state.failures = 0;
         const now = reply.limitedUntil && new Date(reply.limitedUntil) > new Date() ? "limited" : reply.status || "active";
-        hub.apps.set(connection.url, { status: now, message: "", lastOkAt: Date.now(), limitedUntil: now === "limited" ? reply.limitedUntil : null });
+        if (retry) {
+          state.retry = false;
+          state.refused = now === "limited";
+          log(`${label}: ${state.refused ? "ขอเลิกพักเพราะโควตาแล้ว แต่ระบบนี้ยังพักอยู่ (ระบบต้องอัปเดต SDK ก่อน)" : "เลิกพักเพราะโควตา รับงานต่อ"}`);
+          changed();
+        }
+        if (now !== "limited") state.refused = false;
+        hub.apps.set(connection.url, { status: now, message: state.refused ? "ระบบนี้ยังไม่รองรับปุ่มลองใหม่ จะรับงานต่อเมื่อถึงเวลา" : "", lastOkAt: Date.now(), limitedUntil: now === "limited" ? reply.limitedUntil : null });
         if (now !== state.last) {
           changed();
           state.last = now;
@@ -278,6 +295,8 @@ export async function startWorker({ stop, lock = true } = {}) {
         else if (state.failures === 1 || state.failures % 20 === 0) log(`ติดต่อ ${label} ไม่ได้ (${error.message}) จะลองใหม่เรื่อยๆ`);
       }
       state.nextAt = Date.now() + (state.failures ? Math.min(state.last === "revoked" ? 600_000 : 60_000, 3000 * 2 ** Math.min(state.failures, 5)) : busyWith(connection.url) ? Math.min(every, BUSY_POLL_MS) : every);
+      // "try again now" was pressed while this call was out
+      if (state.retry && !retry && !state.failures) state.nextAt = 0;
     }
     await sleep(stop ? 100 : 1000);
   }

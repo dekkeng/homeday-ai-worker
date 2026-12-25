@@ -60,6 +60,15 @@ test("poll: tokens hashed the app's way, models per engine, one computer only, t
   assert.equal(mine.limited, true);
   assert.deepEqual(mine.can.codex, ["web", "input", "image"]);
   assert.equal(await ai.ready(7), null);
+  // the owner says it came back early: this same poll hands the waiting work, and hitting it again pauses anew
+  const info = INFO;
+  const again = (await call({ action: "poll", free: 4, running: [], info, retry: true })).body;
+  assert.equal(again.status, "active");
+  assert.equal(again.limitedUntil, null);
+  assert.equal(again.jobs.length, 1);
+  assert.equal((await store.connection(id)).limitedUntil, 0);
+  await call({ action: "finish", id: again.jobs[0].id, output: "", error: "limit reached", limited: true, resetsAt });
+  assert.equal((await poll()).status, "limited");
 });
 
 test("follow: text as it is written, pictures handed over once, cancel on stop, keepWaiting, no_worker", async () => {

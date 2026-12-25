@@ -146,24 +146,54 @@ const readResult = () => {
   const popups = Array.from(document.querySelectorAll(".swal2-popup"));
   if (popups.some((p) => /ไม่พบข้อมูล/.test(p.textContent))) return "not_found";
   // an empty one is only showing that the page is searching
-  popups.find((p) => !p.classList.contains("swal2-hide") && p.offsetParent !== null && p.querySelector(".swal2-title, .swal2-html-container")?.parentElement.innerText.trim())?.querySelector(".swal2-confirm")?.click();
+  const says = (p) => [".swal2-title", ".swal2-html-container"].some((part) => p.querySelector(part)?.innerText.trim());
+  popups.find((p) => !p.classList.contains("swal2-hide") && p.offsetParent !== null && says(p))?.querySelector(".swal2-confirm")?.click();
   return null;
 };
-/** Leaves only the map: the panels are closed with their own buttons, the toolbars made see-through. */
-const clearMap = () => {
+/** Closes the news pop-up that opens over the map, and hides it meanwhile. The parcel's panel stays open. */
+const clearNews = () => {
   if (!document.getElementById("hdw-map")) {
-    Array.from(document.querySelectorAll("#infotext button")).find((b) => /ปิดหน้าต่าง/.test(b.textContent))?.click();
     const style = document.createElement("style");
     style.id = "hdw-map";
-    style.textContent = "#toolbar,nav,.modal,.modal-backdrop,.swal2-container,#mySidenav,#mylike,#3DSidenav,#cc-toggle,.cesium-viewer-toolbar,.cesium-viewer-bottom{opacity:0 !important}";
+    style.textContent = ".modal,.modal-backdrop,.swal2-container{opacity:0 !important;pointer-events:none !important}";
     document.head.append(style);
   }
   document.querySelectorAll(".modal.show [data-bs-dismiss=modal], .modal.show [data-dismiss=modal], .modal.show .close, .modal.show .btn-close").forEach((b) => b.click());
 };
+/** Where the pin is: under the middle of the parcel's panel. */
+const pinSpot = () => {
+  const r = document.getElementById("infotext")?.getBoundingClientRect();
+  return r?.width ? { x: r.x + r.width / 2, y: r.bottom + 60 } : null;
+};
+
+/** How many steps to zoom in so the plot is seen well and still fits: fewer for a bigger one. */
+export const zoomSteps = (area) => {
+  const rai = Number(/([\d,]+)\s*ไร่/.exec(area || "")?.[1].replace(/,/g, "") ?? 0);
+  return rai >= 20 ? 0 : rai >= 4 ? 1 : 2;
+};
+
+/** The screen as a person sees it: the parcel's panel (number, area, price, coordinates) over its place on the map. */
+async function pictureOf(page, fields) {
+  // the search needs the wide page; a tall one leaves room for the map under the panel
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 860, height: 1270, deviceScaleFactor: 1, mobile: false });
+  const wait = async (times) => { for (let i = 0; i < times; i++) { await page.run(clearNews); await sleep(500); } };
+  await wait(3);
+  const pin = await page.run(pinSpot);
+  // the map zooms towards where the mouse last was, not where the wheel turned: move it to the pin first
+  if (pin) await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...pin });
+  for (let i = pin ? zoomSteps(fields["08"]) : 0; i > 0; i--) {
+    await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", ...pin, deltaX: 0, deltaY: -300 });
+    await wait(2);
+  }
+  // the satellite photo of the new view
+  await wait(8);
+  if (!(await page.run(pinSpot))) throw new Error("ไม่เห็นหน้าต่างข้อมูลแปลง");
+  return (await page.send("Page.captureScreenshot", { format: "jpeg", quality: 82 })).data;
+}
 
 /**
- * One lookup: { status: "found", fields, image? } (fields by label key, image = base64 JPEG of the map around the
- * parcel), { status: "not_found" }, { status: "invalid", message } or { status: "limited", message } (the day's searches are used up). Throws when the site or the browser fails.
+ * One lookup: { status: "found", fields, image? } (fields by label key, image = base64 JPEG of the map with the
+ * parcel's panel), { status: "not_found" }, { status: "invalid", message } or { status: "limited", message } (the day's searches are used up). Throws when the site or the browser fails.
  */
 export async function searchLandsMaps({ province, district, deedNo, image }, { exe = findBrowser(), limit = LIMIT_MS } = {}) {
   if (!exe) throw new Error("ไม่พบ Chrome หรือ Edge บนเครื่องนี้");
@@ -216,8 +246,7 @@ export async function searchLandsMaps({ province, district, deedNo, image }, { e
     // the satellite photo takes about 8 seconds; without time for it, or when it fails, the parcel still goes back
     if (image && end - Date.now() > 11_000) {
       try {
-        for (let i = 0; i < 16; i++) { await page.run(clearMap); await sleep(500); }
-        found.image = (await page.send("Page.captureScreenshot", { format: "jpeg", quality: 82, clip: { x: 190, y: 300, width: 900, height: 600, scale: 1 } })).data;
+        found.image = await pictureOf(page, fields);
       } catch (error) { log(`ถ่ายรูปแปลงไม่สำเร็จ: ${error.message}`); }
     }
     return found;

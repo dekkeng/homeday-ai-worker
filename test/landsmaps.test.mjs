@@ -9,7 +9,7 @@ process.env.HOMEDAY_AI_WORKER_HOME = mkdtempSync(join(tmpdir(), "hdw-test-"));
 // any file that exists: no browser is started in these tests
 process.env.CHROME_BIN = process.execPath;
 const { addConnection, readConfig, setSettings } = await import("../src/config.mjs");
-const { cleanLookup, lookupOffer, nextDay, overLimit, runLookup, takesLookups } = await import("../src/landsmaps.mjs");
+const { cleanLookup, lookupOffer, nextDay, overLimit, runLookup, takesLookups, zoomSteps } = await import("../src/landsmaps.mjs");
 const { history } = await import("../src/history.mjs");
 const { setQuiet } = await import("../src/log.mjs");
 const { startWorker } = await import("../src/worker.mjs");
@@ -27,6 +27,10 @@ const app = () => new Promise((ok) => {
 test("takes only a Thai place and a deed number: no address, script or other kind", () => {
   assert.deepEqual(cleanLookup({ ...job, url: "https://evil.example", extra: 1 }), { id: job.id, province: "ระยอง", district: "เมืองระยอง", deedNo: "42987", image: true });
   for (const bad of [null, { ...job, kind: "web" }, { ...job, deedNo: "1;2" }, { ...job, deedNo: "" }, { ...job, province: "https://evil.example" }, { ...job, district: '");alert(1)' }, { ...job, id: "../x" }, { ...job, id: 7 }]) assert.equal(cleanLookup(bad), null);
+});
+
+test("zooms in on a small plot, and less on a big one so that it still fits", () => {
+  assert.deepEqual(["0 ไร่ 0 งาน 47.9 ตารางวา", "3 ไร่ 2 งาน", "4 ไร่ 0 งาน", "1,250 ไร่ 0 งาน", "", undefined].map(zoomSteps), [2, 2, 1, 0, 2, 2]);
 });
 
 test("is off until the owner switches it on", () => {

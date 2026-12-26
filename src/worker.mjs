@@ -1,4 +1,5 @@
 import { catalogBusy, catalogSlot, runCatalog, runPublicCatalog } from "./catalog.mjs";
+import { prepareFacebook } from "./rtc-facebook.mjs";
 import { EventEmitter } from "node:events";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -141,7 +142,15 @@ async function runJob(connection, job, engines, running, key) {
       if (!input.length) throw new Error("ไม่ได้รับไฟล์แนบของงานจากระบบ");
     }
     if (stopped) throw new Error(stopped);
+    const facebook = job.label?.startsWith("Facebook · ค้นหา ")
+      ? await prepareFacebook(connection, job, () => stopped) : null;
+    if (stopped) throw new Error(stopped);
+    if (facebook) {
+      job = facebook.job;
+      log(`RTC Facebook #${job.id} • Chrome อ่านได้ ${facebook.sources.length} โพสต์`);
+    }
     result = await engine.runJob(found.bin, job, { input, onText: (t) => { text = t; }, register: (fn) => { kill = fn; if (stopped) fn(stopped); } });
+    if (facebook) result.sources = facebook.sources;
   } catch (error) {
     result = { output: "", error: stopped || error?.message || String(error), detail: "", usage: {}, model: job.model || "", sources: [], searches: 0, images: [] };
   } finally {

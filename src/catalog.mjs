@@ -20,13 +20,13 @@ const endpoint = "https://rtc.homeday.co.th/api/ai-worker";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let busy = false,
   lastWake = 0;
-let scriptBusy = false;
+let scriptBusy = false, waiting = 0;
 const require = createRequire(import.meta.url);
 export const catalogBusy = () => busy || scriptBusy;
 export function catalogSlot(connection, draining = false) {
   if (connection.url !== endpoint || process.platform !== "win32") return null;
   try {
-    const { profile } = JSON.parse(
+    const { profile, facebook } = JSON.parse(
       readFileSync(join(HOME, "rtc-browser.json"), "utf8"),
     );
     if (!/^(Default|Profile \d+)$/.test(profile)) return null;
@@ -46,11 +46,12 @@ export function catalogSlot(connection, draining = false) {
     );
     return {
       profile,
+      facebook: facebook === true,
       exe,
       script,
       offer: {
         version: 1,
-        free: !busy && !draining,
+        free: !busy && waiting === 0 && !draining,
         scriptFree: !scriptBusy && !draining && existsSync(script),
       },
     };
@@ -69,6 +70,44 @@ export async function runCatalog(connection, slot, job) {
     !job.url
   )
     return;
+  try {
+    const { id, url, domain, browser, recipe } = job;
+    const result = await exchange(slot, { id, url, domain, browser, recipe });
+    if (!result) return;
+    const { page, error } = result;
+    if (!error && (!page || page.status !== 200 || typeof page.html !== "string"))
+      throw Error("Invalid page");
+    await call(
+      { ...connection, url: "https://rtc.homeday.co.th/api/crawler-worker" },
+      "finish",
+      { id: job.id, lease: job.lease, page, error },
+    );
+    log("RTC งานเว็บ #" + job.id + (error ? " อ่านไม่ได้" : " ส่งผลแล้ว"));
+  } catch {
+    log("RTC ส่งผลการอ่านเว็บไม่สำเร็จ รอรับงานใหม่");
+  }
+}
+
+// Use the same local mailbox for Facebook and portals. A queued search reserves
+// the next opening so long-running catalog rounds cannot starve it.
+export async function readFacebook(connection, slot, id, facebook, stopped) {
+  if (connection.url !== endpoint || !slot?.facebook || !Number.isSafeInteger(id))
+    throw Error("RTC Facebook is not enabled");
+  waiting++;
+  try {
+    const deadline = Date.now() + 300000;
+    while (busy && Date.now() < deadline && !stopped()) await sleep(400);
+    if (busy || stopped()) throw Error("รอคิว Chrome ไม่สำเร็จ");
+    const result = await exchange(slot, { id, facebook });
+    if (!result?.posts?.length)
+      throw Error(result?.error?.message || "ตรวจส่วนเสริม RTC เวอร์ชัน 1.1 และสิทธิ์ Facebook ใน Chrome");
+    return result.posts;
+  } finally {
+    waiting--;
+  }
+}
+
+async function exchange(slot, job) {
   busy = true;
   const id = randomUUID(),
     inbox = join(HOME, "rtc-request.json"),
@@ -85,6 +124,7 @@ export async function runCatalog(connection, slot, job) {
         domain: job.domain,
         browser: job.browser,
         recipe: job.recipe,
+        facebook: job.facebook,
       }),
       { flag: "wx", mode: 0o600 },
     );
@@ -112,21 +152,7 @@ export async function runCatalog(connection, slot, job) {
       log("RTC รอ Chrome เชื่อมต่อใหม่");
       return;
     }
-    const result = JSON.parse(readFileSync(out, "utf8"));
-    const { page, error } = result;
-    if (
-      !error &&
-      (!page || page.status !== 200 || typeof page.html !== "string")
-    )
-      throw Error("Invalid page");
-    await call(
-      { ...connection, url: "https://rtc.homeday.co.th/api/crawler-worker" },
-      "finish",
-      { id: job.id, lease: job.lease, page, error },
-    );
-    log("RTC งานเว็บ #" + job.id + (error ? " อ่านไม่ได้" : " ส่งผลแล้ว"));
-  } catch {
-    log("RTC ส่งผลการอ่านเว็บไม่สำเร็จ รอรับงานใหม่");
+    return JSON.parse(readFileSync(out, "utf8"));
   } finally {
     for (const file of [inbox, temp, out])
       try {

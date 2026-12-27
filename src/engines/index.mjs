@@ -1,3 +1,4 @@
+import * as antigravity from "./antigravity.mjs";
 import * as claude from "./claude.mjs";
 import * as codex from "./codex.mjs";
 import * as copilot from "./copilot.mjs";
@@ -9,9 +10,10 @@ import * as ollama from "./ollama.mjs";
  * ID, LABEL, PLAN (what pays for it), PACKAGE (npm, "" if not from npm), CAN (what its jobs may ask for: "web",
  * "input" = pictures/PDFs in, "image" = pictures out), LOGIN (args of its sign-in command, null if none), find(),
  * status(bin), runJob(bin, job, ctx) and optionally suggestModels(bin, status) (the model names it offers, for the
- * settings; read here only for the engines switched on).
+ * settings; read here only for the engines switched on). One that is not on npm gives DOWNLOAD (its page) and, when it
+ * has them, INSTALL ([file, args] of its own installer) and SELF_UPDATE (args of its update command).
  */
-export const ENGINES = { claude, codex, gemini, copilot, ollama };
+export const ENGINES = { claude, codex, antigravity, gemini, copilot, ollama };
 
 /**
  * Which engines this computer has: found, signed in (status.loggedIn true, or null when it cannot be told from

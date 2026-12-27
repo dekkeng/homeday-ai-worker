@@ -6,14 +6,17 @@ import { urlsIn, verifyUrls } from "../sources.mjs";
 import { cachedList, findBin, npmGlobalFile, onLines, run, runSync, wantsWeb, withoutKeys } from "./common.mjs";
 
 /**
- * Gemini CLI (`gemini -p`, headless) under the Google account it is signed in with (free tier, Google AI Pro / Ultra).
+ * Gemini CLI (`gemini -p`, headless) under a company's Google account (Gemini Code Assist Standard / Enterprise). Google
+ * ended it for personal accounts, Google AI Pro / Ultra included, on 18 June 2026: those use antigravity.mjs. A company
+ * account names its Google Cloud project in GOOGLE_CLOUD_PROJECT, which is how the two are told apart here.
+ *
  * It runs in an empty folder of its own for the job; a policy file denies the shell, writing files and memory, and
  * web search unless the job asks for it. The user's MCP servers are not loaded. Pictures and PDFs are written to that
  * folder and named in the prompt with @, which is how Gemini CLI attaches files.
  */
 export const ID = "gemini";
 export const LABEL = "Gemini CLI";
-export const PLAN = "บัญชี Google (ฟรี / Google AI Pro)";
+export const PLAN = "บัญชี Google ขององค์กร (Gemini Code Assist)";
 export const PACKAGE = "@google/gemini-cli";
 export const CAN = ["web", "input"];
 export const LOGIN = [];
@@ -26,16 +29,21 @@ export function find() {
   );
 }
 
+const companyProject = () => Boolean(process.env.GOOGLE_CLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT_ID);
+
 const env = () => ({
-  ...withoutKeys(["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_CLOUD_PROJECT"]),
+  ...withoutKeys(["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI"]),
   GEMINI_CLI_TRUST_WORKSPACE: "true",
   NO_COLOR: "1",
 });
 
-/** Signed in with a Google account: the cached sign-in Gemini CLI keeps in ~/.gemini. */
+/** Signed in with a company's Google account: the cached sign-in Gemini CLI keeps in ~/.gemini, and its project. */
 function signedIn() {
   const dir = join(process.env.GEMINI_CLI_HOME || homedir(), ".gemini");
-  if (existsSync(join(dir, "oauth_creds.json"))) return { ok: true, method: "Google" };
+  if (existsSync(join(dir, "oauth_creds.json"))) {
+    if (companyProject()) return { ok: true, method: "Google" };
+    return { ok: false, method: "Google", warning: "Google เลิกให้บัญชีส่วนตัว (รวม Google AI Pro / Ultra) ใช้ Gemini CLI แล้วตั้งแต่ 18 มิ.ย. 2026: ใช้ Google Antigravity แทน • บัญชีองค์กรให้ตั้ง GOOGLE_CLOUD_PROJECT" };
+  }
   try {
     const settings = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
     const type = String(settings?.security?.auth?.selectedType || settings?.selectedAuthType || "");
@@ -56,7 +64,7 @@ export function status(bin) {
     account: "",
     method: auth.method,
     warning: auth.warning || "",
-    login: "gemini (เลือก Sign in with Google)",
+    login: "gemini (เลือก Sign in with Google ด้วยบัญชีองค์กร)",
   };
 }
 

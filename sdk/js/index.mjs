@@ -16,7 +16,7 @@ const sha256 = (text) => createHash("sha256").update(text).digest("base64url");
 const now = () => Date.now();
 
 /** What a job asks for that not every engine can do (worker info.can; older workers send none). */
-const DEFAULT_CAN = { claude: ["web", "input"], codex: ["web", "input", "image"], gemini: ["web", "input"], copilot: ["web", "input"], ollama: ["input"] };
+const DEFAULT_CAN = { claude: ["web", "input"], codex: ["web", "input", "image"], antigravity: ["web", "input"], gemini: ["web", "input"], copilot: ["web", "input"], ollama: ["input"] };
 /** A job's tools with its kind: "image" / "video" jobs make one (a "text" job, the default, needs nothing more). */
 const toolsOf = (job) => [...new Set([...(Array.isArray(job.tools) ? job.tools : []), ...(job.kind === "image" ? ["image"] : job.kind === "video" ? ["video"] : [])])];
 const needs = (job) => [...new Set([...toolsOf(job).filter((t) => t === "web" || t === "image" || t === "video"), ...(job.input ? ["input"] : [])])];

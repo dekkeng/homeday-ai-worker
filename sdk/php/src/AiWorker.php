@@ -31,7 +31,7 @@ class AiWorkerError extends \RuntimeException
 class AiWorker
 {
     const PROTOCOL = 1;
-    const DEFAULT_CAN = ['claude' => ['web', 'input'], 'codex' => ['web', 'input', 'image'], 'gemini' => ['web', 'input'], 'copilot' => ['web', 'input'], 'ollama' => ['input']];
+    const DEFAULT_CAN = ['claude' => ['web', 'input'], 'codex' => ['web', 'input', 'image'], 'antigravity' => ['web', 'input'], 'gemini' => ['web', 'input'], 'copilot' => ['web', 'input'], 'ollama' => ['input']];
     const CALLBACK = '#^http://(127\.0\.0\.1|localhost):\d{1,5}/callback$#';
     const TEXTS = [
         'en' => ['title' => 'Allow this computer?', 'ask' => 'Let the computer <b>%1$s</b> run the AI work of <b>%3$s</b> on %2$s? It uses that computer\'s own AI plans.',

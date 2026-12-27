@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "homeday-ai-worker-server"
 version = "1.0.0"
-description = "Server side of Homeday AI Worker: let your web app run AI work on your users' own computers (Claude Code, Codex, Gemini CLI, Copilot CLI, Ollama)."
+description = "Server side of Homeday AI Worker: let your web app run AI work on your users' own computers (Claude Code, Codex, Google Antigravity, Gemini CLI, Copilot CLI, Ollama)."
 requires-python = ">=3.8"
 dependencies = []
 

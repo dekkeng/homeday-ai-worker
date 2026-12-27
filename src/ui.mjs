@@ -6,7 +6,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { call } from "./client.mjs";
 import { addConnection, autoConnects, concurrencyOf, defaultsOf, enginesOf, intervalText, parseInterval, pollSecondsOf, readConfig, removeConnection, setSettings, updateConnection } from "./config.mjs";
-import { busy, checkLatest, installOrUpdate, latestOf, newer } from "./engine-admin.mjs";
+import { busy, checkLatest, installOrUpdate, latestOf, newer, runsItself } from "./engine-admin.mjs";
 import { command, withoutKeys } from "./engines/common.mjs";
 import { ENGINES } from "./engines/index.mjs";
 import { parseKey } from "./key.mjs";
@@ -244,7 +244,7 @@ async function act(body) {
       installOrUpdate(e.id, { bin, open: openBrowser })
         .then((line) => say(line), (error) => say(error.message, false))
         .finally(() => { hub.redetect(); checkLatest({ force: true }).then(() => hub.emit("change")); });
-      return say(ENGINES[e.id].PACKAGE ? `กำลัง${bin ? "อัปเดต" : "ติดตั้ง"} ${e.label}… (ใช้เวลาสักครู่)` : `${e.label}: เปิดหน้าดาวน์โหลด`);
+      return say(runsItself(ENGINES[e.id], Boolean(bin)) ? `กำลัง${bin ? "อัปเดต" : "ติดตั้ง"} ${e.label}… (ใช้เวลาสักครู่)` : `${e.label}: เปิดหน้าดาวน์โหลด`);
     }
     case "check-engines": await checkLatest({ force: true }); hub.redetect(); return say("ตรวจ AI ทุกตัวและเวอร์ชันล่าสุดแล้ว");
     case "clear-job": { if (!clearJob(String(body.key || ""))) throw new Error("ไม่พบงานนี้ (อาจถูกล้างไปแล้ว)"); return say("ลบงานออกจากประวัติแล้ว"); }

@@ -37,7 +37,7 @@ def _now() -> float:
     return time.time()
 
 
-DEFAULT_CAN = {"claude": ["web", "input"], "codex": ["web", "input", "image"], "gemini": ["web", "input"], "copilot": ["web", "input"], "ollama": ["input"]}
+DEFAULT_CAN = {"claude": ["web", "input"], "codex": ["web", "input", "image"], "antigravity": ["web", "input"], "gemini": ["web", "input"], "copilot": ["web", "input"], "ollama": ["input"]}
 
 
 def _same_id(a, b) -> bool:

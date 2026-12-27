@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Homeday AI Worker: macOS / Linux setup (install.ps1 for Windows). Installs the AIs you choose (Claude Code, Codex,
-# Gemini CLI, GitHub Copilot CLI, Ollama), signs them in, makes the homeday-ai-worker command, starts the worker at
+# Google Antigravity, GitHub Copilot CLI, Ollama, Gemini CLI), signs them in, makes the homeday-ai-worker command, starts the worker at
 # every sign-in, then opens its status page (where AIs can be added, updated and apps connected later).
 #   bash install.sh        (macOS: or double-click install.command)
 # Nothing needs sudo: what cannot go into npm's global folder goes into ~/.local.
@@ -32,10 +32,11 @@ npm_global() {
   fi
 }
 
-IDS=(claude codex gemini copilot ollama)
-LABELS=("Claude Code" "Codex" "Gemini CLI" "GitHub Copilot CLI" "Ollama")
-PLANS=("แพ็กเกจ Claude Pro / Max" "แพ็กเกจ ChatGPT Plus / Pro (สร้างรูปได้)" "บัญชี Google (ฟรี / Google AI Pro)" "แพ็กเกจ GitHub Copilot" "โมเดลในเครื่อง ฟรี (เครื่องต้องแรงพอ)")
-PKGS=("@anthropic-ai/claude-code" "@openai/codex" "@google/gemini-cli" "@github/copilot" "")
+IDS=(claude codex antigravity copilot ollama gemini)
+CMDS=(claude codex agy copilot ollama gemini)
+LABELS=("Claude Code" "Codex" "Google Antigravity" "GitHub Copilot CLI" "Ollama" "Gemini CLI")
+PLANS=("แพ็กเกจ Claude Pro / Max" "แพ็กเกจ ChatGPT Plus / Pro (สร้างรูปได้)" "บัญชี Google (ฟรี / Google AI Pro / Ultra)" "แพ็กเกจ GitHub Copilot" "โมเดลในเครื่อง ฟรี (เครื่องต้องแรงพอ)" "เฉพาะบัญชี Google ขององค์กร (Gemini Code Assist)")
+PKGS=("@anthropic-ai/claude-code" "@openai/codex" "" "@github/copilot" "" "@google/gemini-cli")
 
 say ''
 say '=== ติดตั้ง Homeday AI Worker ==='
@@ -56,9 +57,9 @@ say "      Node.js v$major"
 
 say '[2/5] เลือก AI ที่จะใช้บนเครื่องนี้ (เพิ่ม/ปิด/อัปเดตทีหลังได้ในหน้าสถานะ)'
 default=""
-for i in 0 1 2 3 4; do
+for i in 0 1 2 3 4 5; do
   mark=""
-  if has "${IDS[$i]}"; then mark=" [มีแล้ว]"; default="${default:+$default,}$((i + 1))"; fi
+  if has "${CMDS[$i]}"; then mark=" [มีแล้ว]"; default="${default:+$default,}$((i + 1))"; fi
   say "      $((i + 1))) ${LABELS[$i]} - ${PLANS[$i]}$mark"
 done
 [ -n "$default" ] || default="1,2"
@@ -67,24 +68,28 @@ if [ -r /dev/tty ]; then read -r -p "      ใส่หมายเลข คั
 [ -n "$answer" ] || answer="$default"
 chosen=()
 for n in $(printf '%s' "$answer" | tr ', ' '\n\n'); do
-  case "$n" in [1-5]) id="${IDS[$((n - 1))]}"; case " ${chosen[*]:-} " in *" $id "*) ;; *) chosen+=("$id") ;; esac ;; esac
+  case "$n" in [1-6]) id="${IDS[$((n - 1))]}"; case " ${chosen[*]:-} " in *" $id "*) ;; *) chosen+=("$id") ;; esac ;; esac
 done
 [ "${#chosen[@]}" -gt 0 ] || say '      ไม่ได้เลือก: เลือกทีหลังในหน้าสถานะได้'
 
 say '[3/5] ติดตั้งและล็อกอิน AI ที่เลือก'
 for id in "${chosen[@]:-}"; do
   [ -n "$id" ] || continue
-  for i in 0 1 2 3 4; do [ "${IDS[$i]}" = "$id" ] && break; done
+  for i in 0 1 2 3 4 5; do [ "${IDS[$i]}" = "$id" ] && break; done
   say "      - ${LABELS[$i]}"
-  if ! has "$id"; then
+  cmd="${CMDS[$i]}"
+  if ! has "$cmd"; then
     if [ "$id" = ollama ]; then
       if [ "$OS" = Darwin ] && has brew; then brew install ollama
       else say '        ติดตั้ง Ollama จาก https://ollama.com/download แล้วกด "ตรวจใหม่" ในหน้าสถานะ'; continue; fi
+    elif [ "$id" = antigravity ]; then
+      # Google's own installer (not on npm): puts agy in ~/.local/bin
+      curl -fsSL https://antigravity.google/cli/install.sh | bash || true
     else
       npm_global "${PKGS[$i]}" || true
     fi
   fi
-  has "$id" || { say "        ติดตั้ง ${LABELS[$i]} ไม่สำเร็จ: ลองใหม่ในหน้าสถานะ (ปุ่มติดตั้ง)"; continue; }
+  has "$cmd" || { say "        ติดตั้ง ${LABELS[$i]} ไม่สำเร็จ: ลองใหม่ในหน้าสถานะ (ปุ่มติดตั้ง)"; continue; }
   case "$id" in
     claude)
       if ! claude auth status 2>/dev/null | grep -Eq '"loggedIn":[[:space:]]*true'; then
@@ -96,9 +101,17 @@ for id in "${chosen[@]:-}"; do
         say '        ล็อกอิน ChatGPT (เลือก Sign in with ChatGPT)'
         codex login </dev/tty || true
       fi ;;
+    antigravity)
+      if ! agy login --status >/dev/null 2>&1; then
+        say '        ล็อกอินด้วยบัญชี Google (เบราว์เซอร์จะเปิด)'
+        agy login </dev/tty || true
+      fi ;;
     gemini)
-      if [ ! -f "$HOME/.gemini/oauth_creds.json" ]; then
-        say '        Gemini จะเปิดขึ้นมา: เลือก Sign in with Google ล็อกอินในเบราว์เซอร์ แล้วพิมพ์ /quit เพื่อกลับมาที่นี่'
+      if [ -z "${GOOGLE_CLOUD_PROJECT:-}${GOOGLE_CLOUD_PROJECT_ID:-}" ]; then
+        say '        Google เลิกให้บัญชีส่วนตัวใช้ Gemini CLI แล้ว: ใช้ Google Antigravity (ข้อ 3) แทน'
+        say '        บัญชีองค์กร: ตั้ง GOOGLE_CLOUD_PROJECT เป็นรหัสโปรเจกต์ขององค์กร แล้วรันไฟล์นี้อีกครั้ง'
+      elif [ ! -f "$HOME/.gemini/oauth_creds.json" ]; then
+        say '        Gemini จะเปิดขึ้นมา: เลือก Sign in with Google ล็อกอินด้วยบัญชีองค์กรในเบราว์เซอร์ แล้วพิมพ์ /quit เพื่อกลับมาที่นี่'
         gemini </dev/tty || true
       fi ;;
     copilot)

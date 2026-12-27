@@ -90,7 +90,7 @@ function infoOf(engines, concurrency) {
     can: Object.fromEntries(ready.map((e) => [e.id, e.can.join(",")])),
     // the AI each kind of job runs on when its app names none: an app that sees this leaves the choice to the worker
     defaults: Object.fromEntries(Object.entries(defaultsOf(readConfig())).filter(([, d]) => d.engine).map(([kind, d]) => [kind, d.engine])),
-    // the models each AI offers here (Claude Code's aliases, Codex's account list, Gemini, Copilot, Ollama's pulled models): the app can offer them
+    // the models each AI offers here (Claude Code's aliases, Codex's account list, Antigravity, Gemini, Copilot, Ollama's pulled models): the app can offer them
     models: Object.fromEntries(ready.map((e) => [e.id, modelList(e)]).filter(([, list]) => list)),
     concurrency,
     ...(takesLookups(readConfig()) ? { lookup: "landsmaps" } : {}),

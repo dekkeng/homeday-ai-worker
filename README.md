@@ -3,7 +3,7 @@
 ให้เว็บเรียกใช้ AI **บนคอมพิวเตอร์ของผู้ใช้เอง** ด้วยแพ็กเกจ AI ที่ผู้ใช้จ่ายอยู่แล้ว (หรือโมเดลฟรีในเครื่อง) แทนการจ่ายค่า API
 
 ```
-เว็บของคุณ  ──งาน──▶  คิว  ◀──ถามหางานทุก 10 วิ (ตั้งได้ HTTPS ออกอย่างเดียว)──  Homeday AI Worker บนเครื่องผู้ใช้  ──▶  Claude / ChatGPT / Gemini / Copilot / Ollama
+เว็บของคุณ  ──งาน──▶  คิว  ◀──ถามหางานทุก 10 วิ (ตั้งได้ HTTPS ออกอย่างเดียว)──  Homeday AI Worker บนเครื่องผู้ใช้  ──▶  Claude / ChatGPT / Gemini (Antigravity) / Copilot / Ollama
             ◀──คำตอบ (ข้อความ รูป ลิงก์)────────────────────────────
 ```
 
@@ -17,9 +17,13 @@
 |---|---|---|:-:|:-:|:-:|
 | Claude Code | `claude` | แพ็กเกจ Claude Pro / Max | ✓ | ✓ | |
 | Codex | `codex` | แพ็กเกจ ChatGPT Plus / Pro | ✓ | รูป | ✓ |
-| Gemini CLI | `gemini` | บัญชี Google (ฟรี / Google AI Pro) | ✓ | ✓ | |
+| Google Antigravity | `antigravity` | บัญชี Google (ฟรี / Google AI Pro / Ultra) | ✓ | ✓ | |
+| Gemini CLI | `gemini` | บัญชี Google ขององค์กร (Gemini Code Assist) | ✓ | ✓ | |
 | GitHub Copilot CLI | `copilot` | แพ็กเกจ GitHub Copilot | ✓ | ✓ | |
 | Ollama | `ollama` | ฟรี รันในเครื่อง (เครื่องต้องแรงพอ) | | รูป (โมเดลที่อ่านรูปได้) | |
+
+> **Gemini CLI ใช้กับบัญชี Google ส่วนตัวไม่ได้แล้ว** (รวม Google AI Pro / Ultra) Google ปิดไปตั้งแต่ 18 มิ.ย. 2026 ให้ใช้ **Google Antigravity** แทน
+> ส่วนบัญชีองค์กรที่มี Gemini Code Assist ยังใช้ได้ โดยตั้ง `GOOGLE_CLOUD_PROJECT` เป็นรหัสโปรเจกต์ขององค์กร
 
 ---
 
@@ -154,7 +158,7 @@ const { output } = await ai.run({ user: req.user.id, prompt: "สรุปข้
 - `HOMEDAY_AI_WORKER_UI_PORT` (47815)
 - `HOMEDAY_AI_WORKER_LOCK_PORT` (47814)
 - `HOMEDAY_AI_WORKER_APPS` (เว็บที่ให้ขึ้นรายการไว้ตั้งแต่ติดตั้ง รูปแบบ `url|ชื่อ,url|ชื่อ` สำหรับองค์กรที่แจกเครื่องเอง)
-- `CLAUDE_BIN`, `CODEX_BIN`, `GEMINI_BIN`, `COPILOT_BIN`, `OLLAMA_HOST`
+- `CLAUDE_BIN`, `CODEX_BIN`, `AGY_BIN`, `GEMINI_BIN`, `COPILOT_BIN`, `OLLAMA_HOST`
 
 ## ความปลอดภัย
 
@@ -163,6 +167,7 @@ const { output } = await ai.run({ user: req.user.id, prompt: "สรุปข้
   - ทุกตัวรันในโฟลเดอร์ว่างของงานนั้น
   - Claude Code ปิดเครื่องมืออื่นทั้งหมด
   - Codex รันใน sandbox แบบอ่านอย่างเดียว ไม่ใช้ config / MCP / plugin ของผู้ใช้ และปิด shell
+  - Antigravity ไม่ได้เครื่องมือเลยนอกจากค้นเว็บ (เมื่องานขอ) ไม่ใช้การตั้งค่า / MCP ของผู้ใช้ และบทสนทนาถูกลบเมื่องานจบ
   - Gemini ปิด shell และการเขียนไฟล์ด้วย policy
   - Copilot ไม่ให้ใช้ shell และเขียนไฟล์
 - **ค้นโฉนด** (ถ้าเปิดไว้) เปิดเบราว์เซอร์แยกด้วยโปรไฟล์เปล่า เข้าเฉพาะ LandsMaps ตามขั้นตอนที่เขียนไว้ใน worker ระบบส่งมาได้แค่จังหวัด อำเภอ และเลขโฉนด

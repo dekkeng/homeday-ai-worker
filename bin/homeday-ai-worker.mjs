@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /*
  * homeday-ai-worker: runs the AI requests of web apps on this computer with your own AI plans (Claude, ChatGPT,
- * Gemini, Copilot) or local models (Ollama).
+ * Antigravity, Gemini, Copilot) or local models (Ollama).
  *
  *   homeday-ai-worker open             the status page: engines, apps, jobs, settings (starts the worker if needed)
  *   homeday-ai-worker connect <addr>   connect an app by signing in on it in the browser (e.g. app.example.com)
  *   homeday-ai-worker add <key>        connect an app with a key (hdw1.…) the app made
- *   homeday-ai-worker engines [ids]    the AIs this computer uses: claude,codex,gemini,copilot,ollama (no ids: list)
+ *   homeday-ai-worker engines [ids]    the AIs this computer uses: claude,codex,antigravity,gemini,copilot,ollama (no ids: list)
  *   homeday-ai-worker default [text|image|video] [ai|auto] [model]
  *                                      the AI and model a job of that kind runs on when its app names no AI (no args: list)
  *   homeday-ai-worker poll <n> <every>  how often to ask that app for work: 10s (default) … 5m, 1h, 1d

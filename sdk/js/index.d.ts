@@ -10,7 +10,7 @@ export interface JobInput {
   system?: string;
   /** What to make: "text" (the default), "image" or "video". */
   kind?: "text" | "image" | "video";
-  /** "claude" | "codex" | "gemini" | "copilot" | "ollama"; left out: the default AI the computer's owner set for the kind (else the first that can do it). */
+  /** "claude" | "codex" | "antigravity" | "gemini" | "copilot" | "ollama"; left out: the default AI the computer's owner set for the kind (else the first that can do it). */
   engine?: string;
   /** A model id for the engine named (e.g. "opus", "gemma3"); left out: that AI's own default. With no engine, leave it out. */
   model?: string;

@@ -70,7 +70,7 @@ The app marks the computer as seen, keeps `running` jobs alive (heartbeat), and 
 the computer's owner whose `engine` is in `info.engines` and can do what the job asks (`info.can`: `web` = web
 search, `input` = pictures/PDFs in, `image` = pictures out, `video` = videos out).
 `info.<engine>` is that engine's version; `info.models` lists, per engine, the models it offers on that computer (Claude
-Code's aliases, Codex's account list, `gemini models list`, Copilot CLI's list, Ollama's pulled models; at most 30), for an
+Code's aliases, Codex's account list, `agy models`, `gemini models list`, Copilot CLI's list, Ollama's pulled models; at most 30), for an
 app that lets people pick one. Computer ids are the app's own (numbers or strings such as uuids).
 
 A job that names no engine (and no model): when `info.defaults` is there (worker 1.2.2+, even `{}`), the app hands it
@@ -88,7 +88,7 @@ say which ran. `info.defaults` shows the AI set per kind. An older worker gets t
 | job field  | meaning |
 |------------|---------|
 | `id`       | integer, unique within the app |
-| `engine`   | `claude` (Claude Code), `codex` (Codex CLI, ChatGPT plan), `gemini` (Gemini CLI, Google account), `copilot` (GitHub Copilot CLI), `ollama` (local models); empty = the worker picks (see above) |
+| `engine`   | `claude` (Claude Code), `codex` (Codex CLI, ChatGPT plan), `antigravity` (Google Antigravity CLI, personal Google account), `gemini` (Gemini CLI, a company's Google account), `copilot` (GitHub Copilot CLI), `ollama` (local models); empty = the worker picks (see above) |
 | `model`    | a model id for `engine` (claude: `sonnet` / `opus` / `haiku` or a full id); empty or `default` = that engine's own default (claude: sonnet; ollama: the first model pulled). With no `engine`, the worker's default for the kind brings its model |
 | `system`   | system instructions |
 | `prompt`   | the user message text |

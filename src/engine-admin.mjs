@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { command } from "./engines/common.mjs";
 import { ENGINES } from "./engines/index.mjs";
 import { log } from "./log.mjs";
 
@@ -58,6 +59,9 @@ export function newer(a, b) {
   return false;
 }
 
+/** Whether installing or updating this engine is done from here (else: its download page opens). */
+export const runsItself = (engine, updating) => Boolean(engine.PACKAGE || (updating ? engine.SELF_UPDATE : engine.INSTALL));
+
 /** npm install -g, else (no permission to npm's global folder, macOS / Linux) into ~/.local like install.sh. */
 async function npmInstall(pkg) {
   const first = await exec(npm, ["install", "-g", `${pkg}@latest`]);
@@ -66,27 +70,28 @@ async function npmInstall(pkg) {
 }
 
 /**
- * Installs (found = "") or updates an engine. Resolves a line to show. Ollama is a desktop app: its download page
- * is the answer (the app updates itself once installed).
+ * Installs (found = "") or updates an engine. Resolves a line to show. One that is not on npm uses its own installer
+ * and updater (Antigravity); without those (Ollama, a desktop app that updates itself) its download page is the answer.
  */
 export async function installOrUpdate(id, { bin = "", open } = {}) {
   const engine = ENGINES[id];
   if (!engine) throw new Error("ไม่รู้จัก AI ตัวนี้");
   if (busy.has(id)) return `${engine.LABEL}: กำลังทำอยู่`;
-  if (!engine.PACKAGE) {
+  const updating = Boolean(bin);
+  if (!runsItself(engine, updating)) {
     open?.(engine.DOWNLOAD);
     return `${engine.LABEL}: เปิดหน้าดาวน์โหลดแล้ว ติดตั้งแล้วกด “ตรวจใหม่” (แอปอัปเดตตัวเองได้)`;
   }
-  const updating = Boolean(bin);
   busy.set(id, updating ? "updating" : "installing");
   try {
     // installed by its own installer (not npm): its own updater
     const own = updating && !/node_modules/i.test(bin) && engine.SELF_UPDATE;
+    const byHand = engine.PACKAGE ? `หรือรันเอง: npm install -g ${engine.PACKAGE}@latest` : `หรือติดตั้งเองจาก ${engine.DOWNLOAD}`;
     log(`${updating ? "อัปเดต" : "ติดตั้ง"} ${engine.LABEL}…`);
-    const { ok, out } = own ? await exec(bin, engine.SELF_UPDATE) : await npmInstall(engine.PACKAGE);
+    const { ok, out } = own ? await exec(...command(bin, engine.SELF_UPDATE)) : engine.PACKAGE ? await npmInstall(engine.PACKAGE) : await exec(...engine.INSTALL);
     const tail = out.trim().split(/\r?\n/).filter(Boolean).slice(-2).join(" ").slice(0, 300);
     log(`${updating ? "อัปเดต" : "ติดตั้ง"} ${engine.LABEL}: ${ok ? "สำเร็จ" : `ไม่สำเร็จ ${tail}`}`);
-    if (!ok) throw new Error(`${updating ? "อัปเดต" : "ติดตั้ง"} ${engine.LABEL} ไม่สำเร็จ: ${tail || "ดูบันทึก"} (หรือรันเอง: npm install -g ${engine.PACKAGE}@latest)`);
+    if (!ok) throw new Error(`${updating ? "อัปเดต" : "ติดตั้ง"} ${engine.LABEL} ไม่สำเร็จ: ${tail || "ดูบันทึก"} (${byHand})`);
     return `${updating ? "อัปเดต" : "ติดตั้ง"} ${engine.LABEL} แล้ว${updating ? "" : ": กด “ล็อกอิน” ต่อ"}`;
   } finally {
     busy.delete(id);

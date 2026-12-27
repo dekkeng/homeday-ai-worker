@@ -54,8 +54,9 @@ export function cachedList(key, make) {
 /** Reads a child's stdout line by line. */
 export function onLines(stream, handle) {
   let buffer = "";
+  stream.setEncoding("utf8"); // a Thai letter split between two chunks stays whole
   stream.on("data", (chunk) => {
-    buffer += chunk.toString("utf8");
+    buffer += chunk;
     let at;
     while ((at = buffer.indexOf("\n")) >= 0) { handle(buffer.slice(0, at)); buffer = buffer.slice(at + 1); }
   });

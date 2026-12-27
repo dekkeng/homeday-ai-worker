@@ -1,5 +1,5 @@
-﻿# Homeday AI Worker: Windows setup. Installs Node.js and the AIs you choose (Claude Code, Codex, Gemini CLI,
-# GitHub Copilot CLI, Ollama), signs them in, makes the homeday-ai-worker command, starts the worker at every
+﻿# Homeday AI Worker: Windows setup. Installs Node.js and the AIs you choose (Claude Code, Codex, Google Antigravity,
+# GitHub Copilot CLI, Ollama, Gemini CLI), signs them in, makes the homeday-ai-worker command, starts the worker at every
 # sign-in, then opens its status page (where AIs can be added, updated and apps connected later).
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
@@ -18,9 +18,10 @@ Remove-Item Env:ANTHROPIC_API_KEY, Env:OPENAI_API_KEY, Env:GEMINI_API_KEY, Env:G
 $AIs = @(
   @{ id = 'claude';  cmd = 'claude';  label = 'Claude Code';         plan = 'แพ็กเกจ Claude Pro / Max';       pkg = '@anthropic-ai/claude-code' },
   @{ id = 'codex';   cmd = 'codex';   label = 'Codex';               plan = 'แพ็กเกจ ChatGPT Plus / Pro (สร้างรูปได้)'; pkg = '@openai/codex' },
-  @{ id = 'gemini';  cmd = 'gemini';  label = 'Gemini CLI';          plan = 'บัญชี Google (ฟรี / Google AI Pro)'; pkg = '@google/gemini-cli' },
+  @{ id = 'antigravity'; cmd = 'agy'; label = 'Google Antigravity';  plan = 'บัญชี Google (ฟรี / Google AI Pro / Ultra)'; pkg = '' },
   @{ id = 'copilot'; cmd = 'copilot'; label = 'GitHub Copilot CLI';  plan = 'แพ็กเกจ GitHub Copilot';          pkg = '@github/copilot' },
-  @{ id = 'ollama';  cmd = 'ollama';  label = 'Ollama';              plan = 'โมเดลในเครื่อง ฟรี (เครื่องต้องแรงพอ)'; pkg = '' }
+  @{ id = 'ollama';  cmd = 'ollama';  label = 'Ollama';              plan = 'โมเดลในเครื่อง ฟรี (เครื่องต้องแรงพอ)'; pkg = '' },
+  @{ id = 'gemini';  cmd = 'gemini';  label = 'Gemini CLI';          plan = 'เฉพาะบัญชี Google ขององค์กร (Gemini Code Assist)'; pkg = '@google/gemini-cli' }
 )
 
 Say ''
@@ -47,7 +48,7 @@ for ($i = 0; $i -lt $AIs.Count; $i++) {
 $default = if ($have.Count) { $have -join ',' } else { '1,2' }
 $answer = Read-Host "      ใส่หมายเลข คั่นด้วยจุลภาค (Enter = $default)"
 if ($answer -eq '') { $answer = $default }
-$chosen = @($answer -split '[,\s]+' | Where-Object { $_ -match '^[1-5]$' } | ForEach-Object { [int]$_ } | Select-Object -Unique | ForEach-Object { $AIs[$_ - 1] })
+$chosen = @($answer -split '[,\s]+' | Where-Object { $_ -match '^[1-6]$' } | ForEach-Object { [int]$_ } | Select-Object -Unique | ForEach-Object { $AIs[$_ - 1] })
 if (-not $chosen.Count) { Say '      ไม่ได้เลือก: เลือกทีหลังในหน้าสถานะได้' }
 
 Say '[3/5] ติดตั้งและล็อกอิน AI ที่เลือก'
@@ -57,6 +58,9 @@ foreach ($a in $chosen) {
     if ($a.id -eq 'ollama') {
       if (Get-Command winget -ErrorAction SilentlyContinue) { winget install -e --id Ollama.Ollama --accept-source-agreements --accept-package-agreements; Refresh-Path }
       else { Say '        ติดตั้ง Ollama จาก https://ollama.com/download แล้วกด "ตรวจใหม่" ในหน้าสถานะ'; continue }
+    } elseif ($a.id -eq 'antigravity') {
+      # Google's own installer (not on npm), in a PowerShell of its own: it changes settings of the one it runs in
+      powershell.exe -NoProfile -Command 'irm https://antigravity.google/cli/install.ps1 | iex'; Refresh-Path
     } else { npm install -g "$($a.pkg)"; Refresh-Path }
   }
   if (-not (Has $a.cmd)) { Say "        ติดตั้ง $($a.label) ไม่สำเร็จ: ลองใหม่ในหน้าสถานะ (ปุ่มติดตั้ง)"; continue }
@@ -69,9 +73,16 @@ foreach ($a in $chosen) {
       Invoke-Quiet { codex login status } | Out-Null
       if ($LASTEXITCODE -ne 0) { Say '        ล็อกอิน ChatGPT (เลือก Sign in with ChatGPT)'; codex login }
     }
+    'antigravity' {
+      Invoke-Quiet { agy login --status } | Out-Null
+      if ($LASTEXITCODE -ne 0) { Say '        ล็อกอินด้วยบัญชี Google (เบราว์เซอร์จะเปิด)'; agy login }
+    }
     'gemini' {
-      if (-not (Test-Path (Join-Path $HOME '.gemini\oauth_creds.json'))) {
-        Say '        Gemini จะเปิดขึ้นมา: เลือก Sign in with Google ล็อกอินในเบราว์เซอร์ แล้วพิมพ์ /quit เพื่อกลับมาที่นี่'
+      if (-not ($env:GOOGLE_CLOUD_PROJECT -or $env:GOOGLE_CLOUD_PROJECT_ID)) {
+        Say '        Google เลิกให้บัญชีส่วนตัวใช้ Gemini CLI แล้ว: ใช้ Google Antigravity (ข้อ 3) แทน'
+        Say '        บัญชีองค์กร: ตั้ง GOOGLE_CLOUD_PROJECT เป็นรหัสโปรเจกต์ขององค์กร แล้วรันไฟล์นี้อีกครั้ง'
+      } elseif (-not (Test-Path (Join-Path $HOME '.gemini\oauth_creds.json'))) {
+        Say '        Gemini จะเปิดขึ้นมา: เลือก Sign in with Google ล็อกอินด้วยบัญชีองค์กรในเบราว์เซอร์ แล้วพิมพ์ /quit เพื่อกลับมาที่นี่'
         gemini
       }
     }
